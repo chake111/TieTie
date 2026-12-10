@@ -6,6 +6,7 @@ import * as encoding from "lib0/encoding";
 import WebSocket, { WebSocketServer } from "ws";
 import * as sync from "y-protocols/sync";
 import {
+  ChunkReassembler,
   decodeFrame,
   encodeFrame,
   encodeSyncFrames,
@@ -27,7 +28,6 @@ import {
   encodeAwarenessRemoval,
   readAwarenessUpdate,
 } from "./awareness-state.js";
-import { ChunkReassembler } from "./chunk-reassembler.js";
 
 const WS_PATH = "/ws/";
 const PING_INTERVAL_MS = 5_000;

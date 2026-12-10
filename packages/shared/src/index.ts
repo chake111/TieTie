@@ -1,5 +1,6 @@
 import type { schemaVersion } from "./crdt-schema.js";
 
+export * from "./chunk-reassembler.js";
 export * from "./crdt-schema.js";
 export * from "./normalize.js";
 export * from "./protocol.js";

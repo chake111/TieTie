@@ -5,8 +5,11 @@ import {
   reassembleSyncChunks,
   type SyncChunkFrame,
   type SyncFrame,
-} from "@tietie/shared";
-import type { Clock } from "../clock.js";
+} from "./protocol.js";
+
+export interface TimeoutScheduler {
+  setTimeout(callback: () => void, delayMs: number): () => void;
+}
 
 export class ChunkReassembler {
   readonly #chunks: SyncChunkFrame[] = [];
@@ -14,7 +17,7 @@ export class ChunkReassembler {
   #cancelTimeout: (() => void) | undefined;
 
   constructor(
-    private readonly clock: Clock,
+    private readonly clock: TimeoutScheduler,
     private readonly onTimeout: () => void,
   ) {}
 
