@@ -26,6 +26,14 @@ it("checks live SQLite, keeps public config explicit and logs only a room hash",
   try {
     expect(db.pragma("journal_mode", { simple: true })).toBe("wal");
     expect(db.pragma("auto_vacuum", { simple: true })).toBe(2);
+    expect(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('rooms', 'room_updates') ORDER BY name",
+        )
+        .pluck()
+        .all(),
+    ).toEqual(["room_updates", "rooms"]);
     expect((await app.inject("/readyz")).json()).toEqual({
       status: "ready",
       activeRooms: 0,

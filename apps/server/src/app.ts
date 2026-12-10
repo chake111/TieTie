@@ -6,6 +6,7 @@ import fastifyStatic from "@fastify/static";
 import pino, { type Logger } from "pino";
 import type Database from "better-sqlite3";
 import type { readConfig } from "./config.js";
+import { checkpointDatabase } from "./storage/migrations.js";
 
 export function createApp(
   config: ReturnType<typeof readConfig>,
@@ -23,7 +24,12 @@ export function createApp(
     stopping = true;
   });
   app.addHook("onClose", async () => {
-    if (db.open) db.close();
+    if (!db.open) return;
+    try {
+      checkpointDatabase(db);
+    } finally {
+      db.close();
+    }
   });
   app.addHook("onRequest", async (_request, reply) => {
     reply

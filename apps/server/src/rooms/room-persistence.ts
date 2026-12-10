@@ -1,0 +1,145 @@
+import * as Y from "yjs";
+import { countRoomObjects, getRoomRoots, normalizeRoom } from "@tietie/shared";
+import type { Clock } from "../clock.js";
+import type {
+  RoomSummary,
+  SqliteRoomStore,
+  StoredRoom,
+} from "../storage/sqlite-store.js";
+
+const COMPACT_UPDATE_COUNT = 50;
+const COMPACT_UPDATE_BYTES = 256 * 1024;
+const COMPACT_ROOM_BYTES = Math.floor(3.9 * 1024 * 1024);
+
+interface PersistenceOptions {
+  clock: Clock;
+  flushDebounceMs: number;
+  flushMaxWaitMs: number;
+  onFlushError(): void;
+}
+
+export class RoomPersistence {
+  readonly #id: string;
+  readonly #store: SqliteRoomStore;
+  readonly #doc: Y.Doc;
+  readonly #options: PersistenceOptions;
+  readonly #pending: Uint8Array[] = [];
+  #cancelDebounce: (() => void) | undefined;
+  #cancelDeadline: (() => void) | undefined;
+  #snapshotBytes: number;
+  #updateBytes: number;
+  #updateCount: number;
+  #lastActiveAt: number;
+  #closed = false;
+
+  constructor(
+    store: SqliteRoomStore,
+    room: StoredRoom,
+    doc: Y.Doc,
+    options: PersistenceOptions,
+  ) {
+    this.#id = room.id;
+    this.#store = store;
+    this.#doc = doc;
+    this.#options = options;
+    this.#snapshotBytes = room.snapshot.byteLength;
+    this.#updateBytes = room.storageBytes - this.#snapshotBytes;
+    this.#updateCount = room.updates.length;
+    this.#lastActiveAt = room.lastActiveAt;
+  }
+
+  enqueue(update: Uint8Array): void {
+    if (this.#closed) throw new Error("Room persistence is closed");
+    const { clock, flushDebounceMs, flushMaxWaitMs } = this.#options;
+    this.#pending.push(new Uint8Array(update));
+    this.#lastActiveAt = Math.max(this.#lastActiveAt, clock.now());
+    this.#cancelDeadline ??= clock.setTimeout(
+      this.#flushFromTimer,
+      flushMaxWaitMs,
+    );
+    this.#cancelDebounce?.();
+    this.#cancelDebounce = clock.setTimeout(
+      this.#flushFromTimer,
+      flushDebounceMs,
+    );
+  }
+
+  flush(): void {
+    const [first] = this.#pending;
+    if (!first) return;
+    const update =
+      this.#pending.length === 1 ? first : Y.mergeUpdates(this.#pending);
+    const updateBytes = this.#updateBytes + update.byteLength;
+    const updateCount = this.#updateCount + 1;
+    if (
+      updateCount >= COMPACT_UPDATE_COUNT ||
+      updateBytes >= COMPACT_UPDATE_BYTES ||
+      this.#snapshotBytes + updateBytes >= COMPACT_ROOM_BYTES
+    ) {
+      this.compact();
+      return;
+    }
+
+    this.#store.appendUpdate(
+      this.#id,
+      update,
+      this.#summary(),
+      this.#lastActiveAt,
+    );
+    this.#updateCount = updateCount;
+    this.#updateBytes = updateBytes;
+    this.#finishBatch();
+  }
+
+  compact(): void {
+    if (this.#closed) throw new Error("Room persistence is closed");
+    const snapshot = Y.encodeStateAsUpdate(this.#doc);
+    this.#store.replaceSnapshot(
+      this.#id,
+      snapshot,
+      this.#summary(),
+      this.#lastActiveAt,
+    );
+    this.#snapshotBytes = snapshot.byteLength;
+    this.#updateCount = 0;
+    this.#updateBytes = 0;
+    this.#finishBatch();
+  }
+
+  close(): void {
+    this.flush();
+    this.#closed = true;
+  }
+
+  #summary(): RoomSummary {
+    const view = normalizeRoom(getRoomRoots(this.#doc));
+    return { title: view.title, objectCount: countRoomObjects(view) };
+  }
+
+  #cancelTimers(): void {
+    this.#cancelDebounce?.();
+    this.#cancelDeadline?.();
+    this.#cancelDebounce = undefined;
+    this.#cancelDeadline = undefined;
+  }
+
+  #finishBatch(): void {
+    this.#cancelTimers();
+    this.#pending.length = 0;
+  }
+
+  #flushFromTimer = () => {
+    try {
+      this.flush();
+    } catch {
+      this.#cancelTimers();
+      const { clock, flushDebounceMs, flushMaxWaitMs, onFlushError } =
+        this.#options;
+      this.#cancelDeadline = clock.setTimeout(
+        this.#flushFromTimer,
+        Math.min(flushDebounceMs, flushMaxWaitMs),
+      );
+      onFlushError();
+    }
+  };
+}
