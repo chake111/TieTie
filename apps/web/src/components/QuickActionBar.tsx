@@ -20,7 +20,7 @@ export const ZONE_SWATCHES = Object.entries(ZONE_TONES).map(([id, tone]) => ({
   id: id as ZoneColor,
   ...tone,
 }));
-export const ARROW_SWATCHES = Object.entries(STROKE_TONES).map(
+export const STROKE_SWATCHES = Object.entries(STROKE_TONES).map(
   ([id, tone]) => ({
     id: id as StrokeColor,
     label: tone.label,

@@ -9,7 +9,7 @@ import {
 import { arrowGeometry, type ArrowEndpoint } from "../arrow-geometry";
 import { ArrowsBottomSvg } from "./ArrowsBottomSvg";
 import { LabelsLayer, type LabelsLayerProps } from "./LabelsLayer";
-import { TopSvg } from "./TopSvg";
+import { TopSvg, type StrokeLayerProps } from "./TopSvg";
 
 export type RedrawArrows = (affected?: string | ReadonlySet<string>) => void;
 
@@ -17,6 +17,7 @@ interface ArrowLayerProps extends Omit<LabelsLayerProps, "registerLabel"> {
   boxFor(id: string): ArrowEndpoint | undefined;
   redrawRef: Ref<RedrawArrows>;
   selectedId: string | undefined;
+  strokeLayer: StrokeLayerProps;
 }
 
 function register<T>(nodes: Map<string, T>, id: string, node: T | null): void {
@@ -31,6 +32,7 @@ export function ArrowsLayer({
   selectedId,
   onSelect,
   editingArrow,
+  strokeLayer,
   ...labelEvents
 }: ArrowLayerProps) {
   const paths = useRef(new Map<string, SVGPathElement>());
@@ -93,6 +95,7 @@ export function ArrowsLayer({
         registerHit={(id, node) => register(hits.current, id, node)}
       />
       <TopSvg
+        {...strokeLayer}
         arrows={arrows}
         registerHead={(id, node) => register(heads.current, id, node)}
       />

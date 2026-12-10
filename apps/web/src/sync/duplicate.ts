@@ -12,7 +12,7 @@ import { clamp, compareZOrder } from "../canvas/actions";
 import { newEntityId, type Identity } from "../store/identity-store";
 import type { UndoController } from "./undo-controller";
 
-export function duplicateElements(
+export function duplicateObjects(
   doc: Y.Doc,
   undo: UndoController,
   ids: ReadonlySet<string>,
@@ -24,15 +24,21 @@ export function duplicateElements(
   const elements = [...view.elements.values()]
     .filter(({ id }) => ids.has(id))
     .sort(compareZOrder);
-  if (!elements.length) return [];
+  const strokes = [...view.strokes.values()].filter(({ id }) => ids.has(id));
+  if (!elements.length && !strokes.length) return [];
   const arrows = selectVisibleArrows(view.arrows.values()).filter(
     ({ fromId, toId }) => ids.has(fromId) && ids.has(toId),
   );
-  if (countRoomObjects(view) + elements.length + arrows.length > limit) return;
+  if (
+    countRoomObjects(view) + elements.length + strokes.length + arrows.length >
+    limit
+  )
+    return;
   let top = 0;
   for (const { zIndex } of view.elements.values()) top = Math.max(top, zIndex);
 
   const copies = new Map(elements.map(({ id }) => [id, newEntityId()]));
+  const strokeIds: string[] = [];
   undo.performCanvasAction(() => {
     for (const element of elements) {
       const { id: original, x, y, w, h, type, color, fontSize, text } = element;
@@ -57,6 +63,22 @@ export function duplicateElements(
         ),
       );
     }
+    for (const { x, y, points, color } of strokes) {
+      const id = newEntityId();
+      strokeIds.push(id);
+      roots.strokes.set(
+        id,
+        new Y.Map<unknown>(
+          Object.entries({
+            id,
+            x: clamp(x + DUPLICATE_OFFSET.x, WORLD_MIN, WORLD_MAX),
+            y: clamp(y + DUPLICATE_OFFSET.y, WORLD_MIN, WORLD_MAX),
+            points: [...points],
+            color,
+          }),
+        ),
+      );
+    }
     for (const arrow of arrows) {
       const id = newEntityId();
       roots.arrows.set(
@@ -74,5 +96,5 @@ export function duplicateElements(
       );
     }
   });
-  return [...copies.values()];
+  return [...copies.values(), ...strokeIds];
 }

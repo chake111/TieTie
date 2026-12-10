@@ -1,9 +1,10 @@
 import { createStore } from "zustand/vanilla";
+import { DEFAULT_TOKENS, type StrokeColor } from "@tietie/shared";
 import type { SyncStatus } from "../sync/sync-client";
 import type { TextTarget } from "../sync/undo-controller";
 
 export type Tool =
-  "select" | "hand" | "note" | "rect" | "circle" | "zone" | "arrow";
+  "select" | "hand" | "note" | "rect" | "circle" | "zone" | "arrow" | "pen";
 export type Selection =
   | { kind: "objects"; ids: ReadonlySet<string> }
   | { kind: "zone" | "arrow"; id: string };
@@ -20,6 +21,7 @@ export interface Viewport {
 
 export interface RoomUi {
   tool: Tool;
+  penColor: StrokeColor;
   selected: Selection | undefined;
   arrowStart: string | undefined;
   editing: TextTarget | undefined;
@@ -31,6 +33,7 @@ export interface RoomUi {
 export function createRoomUiStore() {
   return createStore<RoomUi>(() => ({
     tool: "select",
+    penColor: DEFAULT_TOKENS.penColor,
     selected: undefined,
     arrowStart: undefined,
     editing: undefined,

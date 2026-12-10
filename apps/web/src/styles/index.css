@@ -261,6 +261,7 @@ a {
 .tool-note,
 .tool-rect,
 .tool-circle,
+.tool-pen,
 .tool-zone,
 .tool-arrow {
   cursor: crosshair;
@@ -390,6 +391,19 @@ a {
 }
 .arrow-path.is-selected {
   stroke-width: 4;
+}
+.stroke-hit {
+  pointer-events: stroke;
+}
+.tool-select .stroke-hit {
+  cursor: move;
+}
+.stroke-hit:focus-visible {
+  outline: none;
+  stroke: var(--accent-ring);
+}
+.stroke-selection {
+  stroke: var(--accent-ring);
 }
 .arrow-label-anchor {
   position: absolute;
@@ -547,6 +561,7 @@ a {
 }
 
 .bottom-toolbar,
+.pen-palette,
 .zoom-controls,
 .quick-action-bar,
 .status-banner,
@@ -572,6 +587,14 @@ a {
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
+}
+.pen-palette {
+  bottom: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 8px;
 }
 .bottom-toolbar button,
 .zoom-controls button {

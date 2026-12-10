@@ -15,6 +15,7 @@ import {
   WORLD_MIN,
   type ElementType,
   type NormalizedRoom,
+  type StrokeColor,
 } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
 import {
@@ -28,11 +29,12 @@ import type { UndoController } from "../sync/undo-controller";
 import {
   addArrow,
   addElement,
+  addStroke,
   addZone,
   clamp,
   compareZOrder,
   deleteSelection,
-  moveElements,
+  moveObjects,
   resizeObject,
   roomHasSpace,
   updateObjectGeometry,
@@ -49,6 +51,7 @@ import { paintZone, ZonesLayer } from "./layers/ZonesLayer";
 import { ViewportController } from "./ViewportController";
 import { CursorOverlay } from "./CursorOverlay";
 import { intersects, marqueeBounds, paintMarquee } from "./MarqueeController";
+import { PenController, strokeBounds, strokePath } from "./PenController";
 
 type PanGesture = {
   kind: "pan";
@@ -76,8 +79,8 @@ type GroupGesture = {
   zoom: number;
   moved: boolean;
   ids: ReadonlySet<string>;
-  original: ReadonlyMap<string, ArrowEndpoint>;
-  current: Map<string, ArrowEndpoint>;
+  original: ReadonlyMap<string, Point>;
+  current: Map<string, Point>;
 };
 type MarqueeGesture = {
   kind: "marquee";
@@ -86,7 +89,14 @@ type MarqueeGesture = {
   worldOrigin: Point;
   selection: Box | undefined;
 };
-type Gesture = PanGesture | ObjectGesture | GroupGesture | MarqueeGesture;
+type PenGesture = {
+  kind: "pen";
+  pointerId: number;
+  pen: PenController;
+  color: StrokeColor;
+};
+type Gesture =
+  PanGesture | ObjectGesture | GroupGesture | MarqueeGesture | PenGesture;
 
 interface CanvasStageProps {
   doc: Y.Doc;
@@ -111,10 +121,18 @@ const keys = new Map<string, Tool>([
   ["o", "circle"],
   ["f", "zone"],
   ["l", "arrow"],
+  ["p", "pen"],
 ]);
 
-function pointAt(event: PointerEvent): Point {
+function pointAt(event: Pick<PointerEvent, "clientX" | "clientY">): Point {
   return { x: event.clientX, y: event.clientY };
+}
+
+function toggleObjectSelection(ui: RoomUiStore, id: string): void {
+  const current = ui.getState().selected;
+  const next = new Set(current?.kind === "objects" ? current.ids : undefined);
+  if (!next.delete(id)) next.add(id);
+  ui.setState({ selected: selectObjects(next) });
 }
 
 export function CanvasStage({
@@ -135,15 +153,18 @@ export function CanvasStage({
   const worldRef = useRef<HTMLDivElement>(null);
   const cursorsRef = useRef<HTMLDivElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
+  const penPreview = useRef<SVGPathElement>(null);
   const viewportRef = useRef<ViewportController | null>(null);
   const redrawArrows = useRef<RedrawArrows | null>(null);
   const gestureRef = useRef<Gesture | undefined>(undefined);
   const spacePressed = useRef(false);
   const nodes = useRef(new Map<string, HTMLElement>());
   const zoneNodes = useRef(new Map<string, HTMLElement>());
+  const strokeNodes = useRef(new Map<string, SVGGElement>());
   const ids = useRef(new WeakMap<Element, string>());
   const observer = useRef<ResizeObserver | undefined>(undefined);
   const tool = useStore(ui, (state) => state.tool);
+  const penColor = useStore(ui, (state) => state.penColor);
   const selected = useStore(ui, (state) => state.selected);
   const arrowStart = useStore(ui, (state) => state.arrowStart);
   const editing = useStore(ui, (state) => state.editing);
@@ -163,6 +184,17 @@ export function CanvasStage({
   const elements = useMemo(
     () => [...view.elements.values()].sort(compareZOrder),
     [view.elements],
+  );
+  const strokes = useMemo(
+    () =>
+      [...view.strokes.values()].sort((left, right) =>
+        left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+      ),
+    [view.strokes],
+  );
+  const selectableIds = useMemo(
+    () => [...view.elements.keys(), ...view.strokes.keys()],
+    [view.elements, view.strokes],
   );
   const zones = useMemo(
     () => [...view.zones.values()].sort(compareZOrder),
@@ -207,6 +239,17 @@ export function CanvasStage({
     return () => overlay.destroy();
   }, [presence]);
 
+  useEffect(() => {
+    const active = gestureRef.current;
+    if (tool === "pen" || active?.kind !== "pen") return;
+    gestureRef.current = undefined;
+    const stage = stageRef.current;
+    if (stage?.hasPointerCapture(active.pointerId)) {
+      stage.releasePointerCapture(active.pointerId);
+    }
+    penPreview.current?.setAttribute("d", "");
+  }, [tool]);
+
   const registerNote = useCallback((id: string, node: HTMLElement | null) => {
     const previous = nodes.current.get(id);
     if (previous) {
@@ -226,23 +269,27 @@ export function CanvasStage({
     if (node) zoneNodes.current.set(id, node);
     else zoneNodes.current.delete(id);
   }, []);
+  const registerStroke = useCallback((id: string, node: SVGGElement | null) => {
+    if (node) strokeNodes.current.set(id, node);
+    else strokeNodes.current.delete(id);
+  }, []);
 
   const boxFor = useCallback(
     (id: string): ArrowEndpoint | undefined => {
       const element = view.elements.get(id);
       if (!element) return;
       const gesture = gestureRef.current;
-      const preview =
-        gesture?.kind === "group"
-          ? gesture.current.get(id)
-          : gesture &&
-              (gesture.kind === "move" || gesture.kind === "resize") &&
-              gesture.root === "elements" &&
-              gesture.id === id
-            ? gesture.current
-            : undefined;
-      const position = preview ?? element;
-      const { x, y, w, h } = position;
+      const group =
+        gesture?.kind === "group" ? gesture.current.get(id) : undefined;
+      const bounds =
+        gesture &&
+        (gesture.kind === "move" || gesture.kind === "resize") &&
+        gesture.root === "elements" &&
+        gesture.id === id
+          ? gesture.current
+          : element;
+      const { x, y } = group ?? bounds;
+      const { w, h } = bounds;
       return {
         x,
         y,
@@ -270,7 +317,7 @@ export function CanvasStage({
           event.preventDefault();
           ui.setState({
             tool: "select",
-            selected: selectObjects(view.elements.keys()),
+            selected: selectObjects(selectableIds),
             arrowStart: undefined,
           });
         }
@@ -328,7 +375,7 @@ export function CanvasStage({
       window.removeEventListener("keyup", releaseSpace);
       window.removeEventListener("blur", clearSpace);
     };
-  }, [canDelete, canEdit, doc, onDuplicate, ui, undo, view.elements]);
+  }, [canDelete, canEdit, doc, onDuplicate, selectableIds, ui, undo]);
 
   function onStagePress(event: PointerEvent<HTMLDivElement>): void {
     const viewport = viewportRef.current;
@@ -346,6 +393,27 @@ export function CanvasStage({
         origin: pointAt(event),
         viewport: viewport.value,
       };
+      return;
+    }
+    if (event.button === 0 && state.tool === "pen" && canEdit) {
+      if (!roomHasSpace(doc, objectLimit)) {
+        ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+        return;
+      }
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const pen = new PenController(viewport.screenToWorld(pointAt(event)));
+      gestureRef.current = {
+        kind: "pen",
+        pointerId: event.pointerId,
+        pen,
+        color: state.penColor,
+      };
+      penPreview.current?.setAttribute(
+        "transform",
+        `translate(${pen.origin.x} ${pen.origin.y})`,
+      );
+      ui.setState({ selected: undefined });
       return;
     }
     if (event.button !== 0 || event.target !== event.currentTarget) return;
@@ -424,6 +492,29 @@ export function CanvasStage({
     [canEdit, ui],
   );
 
+  const beginGroupGesture = useCallback(
+    (ids: ReadonlySet<string>, event: PointerEvent) => {
+      const viewport = viewportRef.current;
+      if (!canEdit || !viewport) return;
+      const original = new Map<string, Point>();
+      for (const id of ids) {
+        const object = view.elements.get(id) ?? view.strokes.get(id);
+        if (object) original.set(id, { x: object.x, y: object.y });
+      }
+      gestureRef.current = {
+        kind: "group",
+        pointerId: event.pointerId,
+        origin: pointAt(event),
+        zoom: viewport.value.zoom,
+        moved: false,
+        ids,
+        original,
+        current: new Map(original),
+      };
+    },
+    [canEdit, view.elements, view.strokes],
+  );
+
   const onElementPress = useCallback(
     (id: string, event: PointerEvent<HTMLElement>, corner?: Corner) => {
       if (event.button !== 0 || spacePressed.current || gestureRef.current)
@@ -466,35 +557,25 @@ export function CanvasStage({
       const selected =
         state.selected?.kind === "objects" ? state.selected.ids : undefined;
       if (event.shiftKey) {
-        const next = new Set(selected);
-        if (!next.delete(id)) next.add(id);
-        ui.setState({ selected: selectObjects(next) });
+        toggleObjectSelection(ui, id);
         return;
       }
-      const viewport = viewportRef.current;
       if (!corner && selected && selected.size > 1 && selected.has(id)) {
-        if (canEdit && viewport) {
-          const original = new Map<string, ArrowEndpoint>();
-          for (const member of selected) {
-            const bounds = view.elements.get(member);
-            if (bounds) original.set(member, bounds);
-          }
-          gestureRef.current = {
-            kind: "group",
-            pointerId: event.pointerId,
-            origin: pointAt(event),
-            zoom: viewport.value.zoom,
-            moved: false,
-            ids: selected,
-            original,
-            current: new Map(original),
-          };
-        }
+        beginGroupGesture(selected, event);
         return;
       }
       beginObjectGesture("elements", id, view.elements.get(id), event, corner);
     },
-    [beginObjectGesture, canEdit, doc, objectLimit, ui, undo, view.elements],
+    [
+      beginGroupGesture,
+      beginObjectGesture,
+      canEdit,
+      doc,
+      objectLimit,
+      ui,
+      undo,
+      view.elements,
+    ],
   );
 
   const onZonePress = useCallback(
@@ -512,6 +593,36 @@ export function CanvasStage({
     },
     [beginObjectGesture, ui, view.zones],
   );
+
+  function onStrokeSelect(id: string, shift: boolean): void {
+    if (ui.getState().tool !== "select") return;
+    if (shift) toggleObjectSelection(ui, id);
+    else ui.setState({ selected: selectObjects([id]) });
+  }
+
+  function onStrokePress(
+    id: string,
+    event: PointerEvent<SVGPathElement>,
+  ): void {
+    const state = ui.getState();
+    if (
+      event.button !== 0 ||
+      spacePressed.current ||
+      gestureRef.current ||
+      state.tool !== "select"
+    )
+      return;
+    event.stopPropagation();
+    if (event.shiftKey) {
+      toggleObjectSelection(ui, id);
+      return;
+    }
+    const selected =
+      state.selected?.kind === "objects" ? state.selected.ids : undefined;
+    const ids = selected?.has(id) ? selected : new Set([id]);
+    if (ids !== selected) ui.setState({ selected: selectObjects(ids) });
+    beginGroupGesture(ids, event);
+  }
 
   function paintGesture(gesture: ObjectGesture, box: Box): void {
     if (gesture.root === "zones") {
@@ -531,8 +642,23 @@ export function CanvasStage({
     for (const [id, { x, y }] of positions) {
       const node = nodes.current.get(id);
       if (node) node.style.transform = `translate(${x}px, ${y}px)`;
+      else
+        strokeNodes.current
+          .get(id)
+          ?.setAttribute("transform", `translate(${x} ${y})`);
     }
     redrawArrows.current?.(affected);
+  }
+
+  function finishPen(gesture: PenGesture, commit: boolean): void {
+    penPreview.current?.setAttribute("d", "");
+    if (!commit || !canEdit || gesture.pen.points.length < 4) return;
+    const { origin, points, full } = gesture.pen;
+    if (!addStroke(doc, undo, origin, points, gesture.color, objectLimit)) {
+      ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+    } else if (full) {
+      ui.setState({ toast: "笔迹已达到 1000 个采样点" });
+    }
   }
 
   function onMove(event: PointerEvent<HTMLDivElement>): void {
@@ -541,6 +667,27 @@ export function CanvasStage({
       presence.setCursor(viewport.screenToWorld(pointAt(event)));
     const gesture = gestureRef.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
+    if (gesture.kind === "pen") {
+      if (!viewport) return;
+      const samples = event.nativeEvent.getCoalescedEvents?.();
+      let changed = false;
+      for (const sample of samples?.length ? samples : [event]) {
+        changed =
+          gesture.pen.sample(viewport.screenToWorld(pointAt(sample))) ||
+          changed;
+        if (gesture.pen.full) break;
+      }
+      if (changed)
+        penPreview.current?.setAttribute("d", strokePath(gesture.pen.points));
+      if (gesture.pen.full) {
+        gestureRef.current = undefined;
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        finishPen(gesture, true);
+      }
+      return;
+    }
     const dx = event.clientX - gesture.origin.x;
     const dy = event.clientY - gesture.origin.y;
     if (gesture.kind === "pan") {
@@ -615,6 +762,10 @@ export function CanvasStage({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    if (gesture.kind === "pen") {
+      finishPen(gesture, commit);
+      return;
+    }
     if (gesture.kind === "marquee") {
       if (marqueeRef.current) paintMarquee(marqueeRef.current);
       const selection = gesture.selection;
@@ -623,6 +774,9 @@ export function CanvasStage({
           const box = boxFor(id);
           return box && intersects(selection, box) ? [id] : [];
         });
+        for (const stroke of strokes) {
+          if (intersects(selection, strokeBounds(stroke))) hit.push(stroke.id);
+        }
         ui.setState({ selected: selectObjects(hit) });
       }
       return;
@@ -630,11 +784,11 @@ export function CanvasStage({
     if (gesture.kind === "pan" || !gesture.moved) return;
     if (gesture.kind === "group") {
       if (commit && canEdit) {
-        moveElements(doc, undo, gesture.current);
+        moveObjects(doc, undo, gesture.current);
       } else {
         const restored = new Map<string, Point>();
         for (const id of gesture.ids) {
-          const object = view.elements.get(id);
+          const object = view.elements.get(id) ?? view.strokes.get(id);
           if (object) restored.set(id, object);
         }
         paintGroup(restored, gesture.ids);
@@ -731,6 +885,17 @@ export function CanvasStage({
             boxFor={boxFor}
             redrawRef={redrawArrows}
             selectedId={selectedArrowId}
+            strokeLayer={{
+              strokes,
+              selectedIds:
+                selected?.kind === "objects" ? selected.ids : undefined,
+              remoteSelections,
+              penColor,
+              previewRef: penPreview,
+              registerStroke,
+              onStrokePress,
+              onStrokeSelect,
+            }}
             editingArrow={
               editing?.root === "arrows"
                 ? view.arrows.get(editing.id)
@@ -792,6 +957,7 @@ export function CanvasStage({
             viewportRef.current?.fit([
               ...zones,
               ...elements.flatMap(({ id }) => boxFor(id) ?? []),
+              ...strokes.map(strokeBounds),
             ])
           }
         >

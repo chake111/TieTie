@@ -8,7 +8,7 @@ import {
   normalizeRoom,
 } from "@tietie/shared";
 import { addArrow, addElement } from "../canvas/actions";
-import { duplicateElements } from "./duplicate";
+import { duplicateObjects } from "./duplicate";
 import { UndoController } from "./undo-controller";
 
 it("blocks a three-object copy with two slots and otherwise copies the internal link in one step", () => {
@@ -58,12 +58,12 @@ it("blocks a three-object copy with two slots and otherwise copies the internal 
     expect(countRoomObjects(view())).toBe(498);
     const history = undo.undoCount;
     const ids = new Set([left, right]);
-    expect(duplicateElements(doc, undo, ids, copier, 500)).toBeUndefined();
+    expect(duplicateObjects(doc, undo, ids, copier, 500)).toBeUndefined();
     expect(undo.undoCount).toBe(history);
     expect(countRoomObjects(view())).toBe(498);
 
     roots.elements.delete("filler-0");
-    const copies = duplicateElements(doc, undo, ids, copier, 500);
+    const copies = duplicateObjects(doc, undo, ids, copier, 500);
     expect(copies).toHaveLength(2);
     expect(undo.undoCount).toBe(history + 1);
     const [newLeft, newRight] = copies!;

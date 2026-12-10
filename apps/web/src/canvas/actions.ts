@@ -203,6 +203,34 @@ export function addZone(
   return id;
 }
 
+export function addStroke(
+  doc: Y.Doc,
+  undo: UndoController,
+  origin: Point,
+  points: readonly number[],
+  color: StrokeColor,
+  limit: number,
+): string | undefined {
+  if (points.length < 4 || !roomHasSpace(doc, limit)) return;
+  const { strokes } = getRoomRoots(doc);
+  const id = newEntityId();
+  undo.performCanvasAction(() =>
+    strokes.set(
+      id,
+      new Y.Map<unknown>(
+        Object.entries({
+          id,
+          color,
+          x: origin.x,
+          y: origin.y,
+          points: [...points],
+        }),
+      ),
+    ),
+  );
+  return id;
+}
+
 export function updateObjectGeometry(
   doc: Y.Doc,
   undo: UndoController,
@@ -221,18 +249,18 @@ export function updateObjectGeometry(
   });
 }
 
-export function moveElements(
+export function moveObjects(
   doc: Y.Doc,
   undo: UndoController,
   positions: ReadonlyMap<string, Point>,
 ): void {
-  const { elements } = getRoomRoots(doc);
+  const { elements, strokes } = getRoomRoots(doc);
   undo.performCanvasAction(() => {
     for (const [id, { x, y }] of positions) {
-      const element = elements.get(id);
-      if (!element) continue;
-      if (element.get("x") !== x) element.set("x", x);
-      if (element.get("y") !== y) element.set("y", y);
+      const object = elements.get(id) ?? strokes.get(id);
+      if (!object) continue;
+      if (object.get("x") !== x) object.set("x", x);
+      if (object.get("y") !== y) object.set("y", y);
     }
   });
 }
@@ -282,7 +310,7 @@ export function deleteSelection(
   undo: UndoController,
   selected: Selection,
 ): void {
-  const { elements, arrows, zones } = getRoomRoots(doc);
+  const { elements, arrows, strokes, zones } = getRoomRoots(doc);
   if (selected.kind === "zone") {
     if (zones.has(selected.id))
       undo.performCanvasAction(() => zones.delete(selected.id));
@@ -290,9 +318,11 @@ export function deleteSelection(
   }
   if (selected.kind === "objects") {
     const removed = new Set([...selected.ids].filter((id) => elements.has(id)));
-    if (!removed.size) return;
+    const ink = [...selected.ids].filter((id) => strokes.has(id));
+    if (!removed.size && !ink.length) return;
     undo.performCanvasAction(() => {
       for (const id of removed) elements.delete(id);
+      for (const id of ink) strokes.delete(id);
       for (const [id, arrow] of arrows) {
         if (!(arrow instanceof Y.Map)) continue;
         const from = arrow.get("fromId");

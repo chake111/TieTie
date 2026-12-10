@@ -24,7 +24,7 @@ import {
 } from "../canvas/actions";
 import { BottomToolbar } from "../components/BottomToolbar";
 import {
-  ARROW_SWATCHES,
+  STROKE_SWATCHES,
   QuickActionBar,
   SHAPE_SWATCHES,
   STICKY_SWATCHES,
@@ -40,7 +40,7 @@ import {
 } from "../store/identity-store";
 import { createRoomUiStore, selectObjects } from "../store/ui-store";
 import { RoomAwareness, type OnlineMember } from "../sync/awareness";
-import { duplicateElements } from "../sync/duplicate";
+import { duplicateObjects } from "../sync/duplicate";
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
@@ -224,7 +224,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const duplicate = useCallback(
     (ids: ReadonlySet<string>) => {
       if (!room || !editable) return;
-      const copies = duplicateElements(
+      const copies = duplicateObjects(
         room.doc,
         room.undo,
         ids,
@@ -378,7 +378,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
       {arrow && !editing && (
         <QuickActionBar
           label="连线操作"
-          swatches={ARROW_SWATCHES}
+          swatches={STROKE_SWATCHES}
           color={arrow.color}
           onColor={(color) => updateArrow({ color })}
           onDelete={removeSelection}
