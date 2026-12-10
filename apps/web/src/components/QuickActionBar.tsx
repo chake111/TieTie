@@ -41,6 +41,7 @@ export function QuickActionBar<Color extends string>({
   font,
   onColor,
   onDelete,
+  onDuplicate,
   canEdit,
   canDelete,
   children,
@@ -51,6 +52,7 @@ export function QuickActionBar<Color extends string>({
   font?: { size: FontSize; onChange(size: FontSize): void };
   onColor(value: Color): void;
   onDelete(): void;
+  onDuplicate?(): void;
   canEdit: boolean;
   canDelete: boolean;
   children?: ReactNode;
@@ -89,6 +91,16 @@ export function QuickActionBar<Color extends string>({
       )}
       {children}
       <span className="tool-divider" aria-hidden="true" />
+      {onDuplicate && (
+        <button
+          className="quiet-button"
+          type="button"
+          disabled={!canEdit}
+          onClick={onDuplicate}
+        >
+          复制
+        </button>
+      )}
       <button
         type="button"
         className="quiet-button note-delete"

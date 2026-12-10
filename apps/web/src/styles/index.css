@@ -297,6 +297,13 @@ a {
 .layer-awareness {
   z-index: 70;
 }
+.selection-marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 1px solid var(--accent);
+  background: var(--accent-ring);
+}
 .canvas-zone {
   position: absolute;
   top: 0;

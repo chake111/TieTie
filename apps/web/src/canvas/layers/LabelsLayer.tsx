@@ -7,7 +7,7 @@ export interface LabelsLayerProps {
   editingArrow: NormalizedArrow | undefined;
   canEdit: boolean;
   undo: UndoController;
-  onSelect(id: string): boolean;
+  onSelect(id: string, shift?: boolean): boolean;
   onEdit(id: string): void;
   onExit(): void;
   onLimit(): void;
@@ -58,7 +58,7 @@ export function LabelsLayer({
                 type="button"
                 className="arrow-label"
                 onPointerDown={(event) => {
-                  if (event.button === 0 && onSelect(arrow.id))
+                  if (event.button === 0 && onSelect(arrow.id, event.shiftKey))
                     event.stopPropagation();
                 }}
                 onDoubleClick={() => {

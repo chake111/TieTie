@@ -1,0 +1,78 @@
+import * as Y from "yjs";
+import {
+  countRoomObjects,
+  DUPLICATE_OFFSET,
+  getRoomRoots,
+  normalizeRoom,
+  selectVisibleArrows,
+  WORLD_MAX,
+  WORLD_MIN,
+} from "@tietie/shared";
+import { clamp, compareZOrder } from "../canvas/actions";
+import { newEntityId, type Identity } from "../store/identity-store";
+import type { UndoController } from "./undo-controller";
+
+export function duplicateElements(
+  doc: Y.Doc,
+  undo: UndoController,
+  ids: ReadonlySet<string>,
+  author: Identity,
+  limit: number,
+): string[] | undefined {
+  const roots = getRoomRoots(doc);
+  const view = normalizeRoom(roots);
+  const elements = [...view.elements.values()]
+    .filter(({ id }) => ids.has(id))
+    .sort(compareZOrder);
+  if (!elements.length) return [];
+  const arrows = selectVisibleArrows(view.arrows.values()).filter(
+    ({ fromId, toId }) => ids.has(fromId) && ids.has(toId),
+  );
+  if (countRoomObjects(view) + elements.length + arrows.length > limit) return;
+  let top = 0;
+  for (const { zIndex } of view.elements.values()) top = Math.max(top, zIndex);
+
+  const copies = new Map(elements.map(({ id }) => [id, newEntityId()]));
+  undo.performCanvasAction(() => {
+    for (const element of elements) {
+      const { id: original, x, y, w, h, type, color, fontSize, text } = element;
+      const id = copies.get(original)!;
+      roots.elements.set(
+        id,
+        new Y.Map<unknown>(
+          Object.entries({
+            id,
+            type,
+            color,
+            fontSize,
+            x: clamp(x + DUPLICATE_OFFSET.x, WORLD_MIN, WORLD_MAX),
+            y: clamp(y + DUPLICATE_OFFSET.y, WORLD_MIN, WORLD_MAX),
+            w,
+            h,
+            authorId: author.clientId,
+            authorName: author.nickname,
+            zIndex: ++top,
+            text: new Y.Text(text),
+          }),
+        ),
+      );
+    }
+    for (const arrow of arrows) {
+      const id = newEntityId();
+      roots.arrows.set(
+        id,
+        new Y.Map<unknown>(
+          Object.entries({
+            id,
+            fromId: copies.get(arrow.fromId)!,
+            toId: copies.get(arrow.toId)!,
+            style: arrow.style,
+            color: arrow.color,
+            label: new Y.Text(arrow.label),
+          }),
+        ),
+      );
+    }
+  });
+  return [...copies.values()];
+}

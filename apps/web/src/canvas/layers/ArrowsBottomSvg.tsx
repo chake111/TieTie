@@ -4,7 +4,7 @@ import { ARROW, STROKE_TONES, type NormalizedArrow } from "@tietie/shared";
 interface ArrowsBottomSvgProps {
   arrows: readonly NormalizedArrow[];
   selectedId: string | undefined;
-  onSelect(id: string): boolean;
+  onSelect(id: string, shift?: boolean): boolean;
   registerPath(id: string, node: SVGPathElement | null): void;
   registerHit(id: string, node: SVGPathElement | null): void;
 }
@@ -46,7 +46,7 @@ export function ArrowsBottomSvg({
             strokeWidth={14}
             strokeLinecap={ARROW.linecap}
             onPointerDown={(event) => {
-              if (event.button === 0 && onSelect(arrow.id))
+              if (event.button === 0 && onSelect(arrow.id, event.shiftKey))
                 event.stopPropagation();
             }}
             onKeyDown={(event) => {

@@ -221,6 +221,22 @@ export function updateObjectGeometry(
   });
 }
 
+export function moveElements(
+  doc: Y.Doc,
+  undo: UndoController,
+  positions: ReadonlyMap<string, Point>,
+): void {
+  const { elements } = getRoomRoots(doc);
+  undo.performCanvasAction(() => {
+    for (const [id, { x, y }] of positions) {
+      const element = elements.get(id);
+      if (!element) continue;
+      if (element.get("x") !== x) element.set("x", x);
+      if (element.get("y") !== y) element.set("y", y);
+    }
+  });
+}
+
 export function changeObjectColor(
   doc: Y.Doc,
   undo: UndoController,
@@ -272,17 +288,21 @@ export function deleteSelection(
       undo.performCanvasAction(() => zones.delete(selected.id));
     return;
   }
-  if (selected.kind === "element") {
-    if (!elements.has(selected.id)) return;
+  if (selected.kind === "objects") {
+    const removed = new Set([...selected.ids].filter((id) => elements.has(id)));
+    if (!removed.size) return;
     undo.performCanvasAction(() => {
-      elements.delete(selected.id);
+      for (const id of removed) elements.delete(id);
       for (const [id, arrow] of arrows) {
+        if (!(arrow instanceof Y.Map)) continue;
+        const from = arrow.get("fromId");
+        const to = arrow.get("toId");
         if (
-          arrow instanceof Y.Map &&
-          (arrow.get("fromId") === selected.id ||
-            arrow.get("toId") === selected.id)
-        )
+          (typeof from === "string" && removed.has(from)) ||
+          (typeof to === "string" && removed.has(to))
+        ) {
           arrows.delete(id);
+        }
       }
     });
     return;

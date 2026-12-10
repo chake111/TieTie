@@ -39,6 +39,7 @@ interface ElementEvents {
 
 interface ElementProps extends NormalizedElement, ElementEvents {
   selected: boolean;
+  showHandles: boolean;
   linking: boolean;
   editing: boolean;
   canEdit: boolean;
@@ -58,6 +59,7 @@ const CanvasElement = memo(function CanvasElement({
   text,
   authorName,
   selected,
+  showHandles,
   linking,
   editing,
   canEdit,
@@ -157,7 +159,7 @@ const CanvasElement = memo(function CanvasElement({
       {sticky && authorName && (
         <span className="note-author">{authorName}</span>
       )}
-      {selected &&
+      {showHandles &&
         !editing &&
         canEdit &&
         corners.map(({ corner, label: cornerLabel }) => (
@@ -177,7 +179,7 @@ const CanvasElement = memo(function CanvasElement({
 
 interface ElementsLayerProps extends ElementEvents {
   elements: readonly NormalizedElement[];
-  selectedId: string | undefined;
+  selectedIds: ReadonlySet<string> | undefined;
   arrowStart: string | undefined;
   editingId: string | undefined;
   canEdit: boolean;
@@ -187,7 +189,7 @@ interface ElementsLayerProps extends ElementEvents {
 
 export function ElementsLayer({
   elements,
-  selectedId,
+  selectedIds,
   arrowStart,
   editingId,
   canEdit,
@@ -203,7 +205,8 @@ export function ElementsLayer({
           {...element}
           {...events}
           remoteSelection={remoteSelections.get(element.id)}
-          selected={selectedId === element.id}
+          selected={selectedIds?.has(element.id) ?? false}
+          showHandles={selectedIds?.size === 1 && selectedIds.has(element.id)}
           linking={arrowStart === element.id}
           editing={canEdit && editingId === element.id}
           canEdit={canEdit}

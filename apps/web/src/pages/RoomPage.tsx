@@ -38,8 +38,9 @@ import {
   rememberRoom,
   renameIdentity,
 } from "../store/identity-store";
-import { createRoomUiStore } from "../store/ui-store";
+import { createRoomUiStore, selectObjects } from "../store/ui-store";
 import { RoomAwareness, type OnlineMember } from "../sync/awareness";
+import { duplicateElements } from "../sync/duplicate";
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
@@ -85,8 +86,21 @@ export function RoomPage({ roomId }: { roomId: string }) {
       const roots = getRoomRoots(doc);
       const undo = new UndoController(doc);
       function updateView(): void {
-        if (!abort.signal.aborted)
-          setRoom({ doc, undo, view: normalizeRoom(roots) });
+        if (abort.signal.aborted) return;
+        const view = normalizeRoom(roots);
+        const selected = ui.getState().selected;
+        if (selected?.kind === "objects") {
+          const remaining = [...selected.ids].filter(
+            (id) =>
+              view.elements.has(id) ||
+              view.strokes.has(id) ||
+              view.comments.has(id),
+          );
+          if (remaining.length !== selected.ids.size) {
+            ui.setState({ selected: selectObjects(remaining) });
+          }
+        }
+        setRoom({ doc, undo, view });
       }
       doc.on("afterTransaction", updateView);
       release = () => {
@@ -137,7 +151,14 @@ export function RoomPage({ roomId }: { roomId: string }) {
         });
         unsubscribeSelection = ui.subscribe((next, before) => {
           if (next.selected !== before.selected) {
-            awareness?.setSelection(next.selected ? [next.selected.id] : []);
+            const selected = next.selected;
+            awareness?.setSelection(
+              selected?.kind === "objects"
+                ? [...selected.ids]
+                : selected
+                  ? [selected.id]
+                  : [],
+            );
           }
         });
         client = new SyncClient({
@@ -192,8 +213,6 @@ export function RoomPage({ roomId }: { roomId: string }) {
 
   const clearToast = useCallback(() => ui.setState({ toast: undefined }), [ui]);
 
-  if (error) return <NotFoundPage unavailable={error === "unavailable"} />;
-
   const editable = Boolean(
     status?.hasLoadedSnapshot &&
     !status.isStorageFull &&
@@ -202,10 +221,30 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const deletable = Boolean(
     status?.hasLoadedSnapshot && status.state !== "REJECTED",
   );
-  const element =
-    selected?.kind === "element"
-      ? room?.view.elements.get(selected.id)
+  const duplicate = useCallback(
+    (ids: ReadonlySet<string>) => {
+      if (!room || !editable) return;
+      const copies = duplicateElements(
+        room.doc,
+        room.undo,
+        ids,
+        identity,
+        objectLimit,
+      );
+      if (!copies)
+        ui.setState({ toast: `整批复制会超过 ${objectLimit} 个对象的上限` });
+      else if (copies.length) ui.setState({ selected: selectObjects(copies) });
+    },
+    [editable, identity, objectLimit, room, ui],
+  );
+  if (error) return <NotFoundPage unavailable={error === "unavailable"} />;
+
+  const elementId =
+    selected?.kind === "objects" && selected.ids.size === 1
+      ? selected.ids.values().next().value
       : undefined;
+  const element =
+    elementId === undefined ? undefined : room?.view.elements.get(elementId);
   const zone =
     selected?.kind === "zone" ? room?.view.zones.get(selected.id) : undefined;
   const selectedArrow =
@@ -289,6 +328,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
           canEdit={editable}
           canDelete={deletable}
           selectedArrowId={arrow?.id}
+          onDuplicate={duplicate}
         />
       ) : (
         <main className="canvas-loading" aria-busy="true">
@@ -319,6 +359,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
           font={{ size: element.fontSize, onChange: updateFontSize }}
           onColor={updateColor}
           onDelete={removeSelection}
+          onDuplicate={() => duplicate(new Set([element.id]))}
           canEdit={editable}
           canDelete={deletable}
         />

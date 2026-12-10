@@ -4,7 +4,14 @@ import type { TextTarget } from "../sync/undo-controller";
 
 export type Tool =
   "select" | "hand" | "note" | "rect" | "circle" | "zone" | "arrow";
-export type Selection = { kind: "element" | "zone" | "arrow"; id: string };
+export type Selection =
+  | { kind: "objects"; ids: ReadonlySet<string> }
+  | { kind: "zone" | "arrow"; id: string };
+
+export function selectObjects(ids: Iterable<string>): Selection | undefined {
+  const selected = new Set(ids);
+  return selected.size ? { kind: "objects", ids: selected } : undefined;
+}
 export interface Viewport {
   x: number;
   y: number;

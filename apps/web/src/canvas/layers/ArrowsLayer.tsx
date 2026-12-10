@@ -11,9 +11,11 @@ import { ArrowsBottomSvg } from "./ArrowsBottomSvg";
 import { LabelsLayer, type LabelsLayerProps } from "./LabelsLayer";
 import { TopSvg } from "./TopSvg";
 
+export type RedrawArrows = (affected?: string | ReadonlySet<string>) => void;
+
 interface ArrowLayerProps extends Omit<LabelsLayerProps, "registerLabel"> {
   boxFor(id: string): ArrowEndpoint | undefined;
-  redrawRef: Ref<(id?: string) => void>;
+  redrawRef: Ref<RedrawArrows>;
   selectedId: string | undefined;
 }
 
@@ -40,9 +42,21 @@ export function ArrowsLayer({
     [arrows],
   );
   const redraw = useCallback(
-    (id?: string) => {
+    (affected?: string | ReadonlySet<string>) => {
       for (const arrow of arrows) {
-        if (id && arrow.fromId !== id && arrow.toId !== id) continue;
+        if (
+          typeof affected === "string" &&
+          arrow.fromId !== affected &&
+          arrow.toId !== affected
+        )
+          continue;
+        if (
+          affected &&
+          typeof affected !== "string" &&
+          !affected.has(arrow.fromId) &&
+          !affected.has(arrow.toId)
+        )
+          continue;
         const from = boxFor(arrow.fromId);
         const to = boxFor(arrow.toId);
         const opposite = directions.has(`${arrow.toId}:${arrow.fromId}`);
