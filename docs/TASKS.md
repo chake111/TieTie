@@ -31,12 +31,12 @@
 ### M1-01：确认新增依赖并补齐前端测试与 CSP/XSS 护栏
 - **目标**：按 [ARCHITECTURE.md](./ARCHITECTURE.md) §1.2 的选型补齐前端构建、Vitest 组件测试、Playwright E2E 入口和前端 Lint 规则。
 - **前置依赖**：阶段 2 基线（`a4c8f50`）。
-- **审批门禁**：实施前提交新增直接依赖的包名、版本、来源、许可证及所属工作区，请维护者确认。下列配套包是候选项，包括架构清单未逐包列出的 `jsdom`、`eslint-plugin-react-hooks`、Vite 插件和类型包。批准的清单外依赖先回写 §1.2，再修改包清单与锁文件。
+- **审批门禁**：实施前提交新增直接依赖的包名、版本、来源、许可证及所属工作区，请维护者确认。下列配套包是候选项，包括架构清单未逐包列出的 `jsdom`、`eslint-plugin-react-hooks`、Vite 插件和类型包。批准的清单外依赖先回写 §1.2，再修改包清单与锁文件。维护者已确认的版本与工作区见 [ARCHITECTURE.md §1.2](./ARCHITECTURE.md#12-核心技术栈与拟引入依赖清单已审批)。
 - **预计改动范围**：
-  - `package.json`（根 `devDependencies`：`@playwright/test`、`eslint-plugin-react-hooks`，提供 `test:e2e` 入口）
+  - `package.json`（根 `devDependencies`：`@playwright/test`、`eslint-plugin-react-hooks`、`jsdom`，提供 `test:e2e` 入口）
   - `packages/shared/package.json`（`dependencies`：`yjs`、`y-protocols`、`lib0`，构建脚本使用新增的 `tsconfig.build.json` 排除 `*.test.ts`，类型检查仍覆盖测试）
   - `apps/server/package.json`（`dependencies`：`yjs`、`y-protocols`、`lib0`、`ws`；`devDependencies`：`@types/ws`）
-  - `apps/web/package.json`（`dependencies`：`@tietie/shared`、`yjs`、`y-protocols`、`lib0`、`zustand`；`devDependencies`：`@vitejs/plugin-react`、`tailwindcss`、`@tailwindcss/vite`、`@testing-library/react`、`@testing-library/jest-dom`、`jsdom`；补 `dev` 脚本）
+  - `apps/web/package.json`（`dependencies`：`@tietie/shared`、`yjs`、`y-protocols`、`lib0`、`zustand`；`devDependencies`：`@vitejs/plugin-react`、`tailwindcss`、`@tailwindcss/vite`、`@testing-library/react`、`@testing-library/dom`、`@testing-library/jest-dom`；补 `dev` 脚本）
   - `apps/web/vite.config.ts`、`apps/web/tsconfig.json`（补 `DOM.Iterable`）
   - `eslint.config.mjs`（启用 `eslint-plugin-react-hooks`，禁止 `dangerouslySetInnerHTML`、`innerHTML`、`outerHTML`、`setAttribute("style", ...)`）
   - `vitest.config.ts`（区分 Node 服务端与 jsdom 前端组件测试环境）、`playwright.config.ts`

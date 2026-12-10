@@ -49,6 +49,22 @@ flowchart LR
 | **反向代理** | Caddy v2 (`caddy:2-alpine`) | Apache-2.0 | 自动 HTTPS/WSS、`{remote_host}` 覆写 IP、RE2 脱敏日志与 7 天轮转 | [ADR-004](./adr/ADR-004-proxy-ratelimit-and-security.md) |
 | **测试与门禁** | Vitest + Testing Library + Playwright + ESLint（含 `eslint-plugin-security`）+ Prettier + `gitleaks` / `pnpm audit` | MIT / Apache-2.0 | 单测、集成测试、双浏览器上下文与多 IP 性能/安全自动化验收、CI 密钥/SCA/轻量 SAST 与护栏 diff 检查 | 阶段 2 |
 
+
+#### M1-01 已确认的直接依赖
+
+外部包来自 [npm 官方注册表](https://registry.npmjs.org/)。`@playwright/test` 使用 Apache-2.0 许可证，其余外部包使用 MIT 许可证。
+
+| 工作区 | 类型 | 依赖与版本 |
+| :--- | :--- | :--- |
+| 根目录 | 开发 | `@playwright/test@1.65.2`、`eslint-plugin-react-hooks@7.1.1`、`jsdom@29.1.1` |
+| `packages/shared`、`apps/server`、`apps/web` | 运行 | `yjs@13.6.33`、`y-protocols@1.0.7`、`lib0@0.2.120` |
+| `apps/server` | 运行 | `ws@8.23.2` |
+| `apps/server` | 开发 | `@types/ws@8.18.2` |
+| `apps/web` | 运行 | `zustand@5.1.0`、`@tietie/shared@workspace:*`（仓库内依赖） |
+| `apps/web` | 开发 | `@vitejs/plugin-react@6.3.1`、`tailwindcss@4.3.5`、`@tailwindcss/vite@4.3.5`、`@testing-library/react@16.3.3`、`@testing-library/dom@10.4.2`、`@testing-library/jest-dom@8.0.0` |
+
+根工作区的 Vitest 加载 `jsdom`，其版本兼容项目声明的 Node.js 22.13 下限。`@testing-library/dom` 是 React Testing Library 的同伴依赖。
+
 ---
 
 ## 2. 仓库目录结构与模块职责
