@@ -12,9 +12,15 @@ import {
   TEXT_LIMITS,
   type ElementType,
   type NormalizedElement,
+  type ReactionEmoji,
 } from "@tietie/shared";
+import { ReactionButtons } from "../../components/ReactionButtons";
 import type { OnlineMember } from "../../sync/awareness";
 import type { UndoController } from "../../sync/undo-controller";
+import type {
+  ElementReactions,
+  ReactionDirectory,
+} from "../../sync/reactions-index";
 import { PlainCollaborativeTextEditor } from "../PlainCollaborativeTextEditor";
 import { corners, type Box, type Corner } from "../actions";
 
@@ -35,6 +41,7 @@ interface ElementEvents {
   onEdit(id: string): void;
   onExit(): void;
   onLimit(type: ElementType): void;
+  onReact(id: string, emoji: ReactionEmoji): void;
 }
 
 interface ElementProps extends NormalizedElement, ElementEvents {
@@ -45,6 +52,8 @@ interface ElementProps extends NormalizedElement, ElementEvents {
   canEdit: boolean;
   undo: UndoController;
   remoteSelection: readonly OnlineMember[] | undefined;
+  votes: ElementReactions | undefined;
+  clientId: string;
 }
 
 const CanvasElement = memo(function CanvasElement({
@@ -65,11 +74,14 @@ const CanvasElement = memo(function CanvasElement({
   canEdit,
   undo,
   remoteSelection,
+  votes,
+  clientId,
   onRegister,
   onPress,
   onEdit,
   onExit,
   onLimit,
+  onReact,
 }: ElementProps) {
   const sticky = type === "sticky";
   const label = sticky ? "便签" : type === "circle" ? "圆形" : "矩形";
@@ -159,6 +171,15 @@ const CanvasElement = memo(function CanvasElement({
       {sticky && authorName && (
         <span className="note-author">{authorName}</span>
       )}
+      {!editing && (
+        <ReactionButtons
+          votes={votes}
+          clientId={clientId}
+          compact
+          canEdit={canEdit}
+          onReact={(emoji) => onReact(id, emoji)}
+        />
+      )}
       {showHandles &&
         !editing &&
         canEdit &&
@@ -185,6 +206,8 @@ interface ElementsLayerProps extends ElementEvents {
   canEdit: boolean;
   undo: UndoController;
   remoteSelections: ReadonlyMap<string, readonly OnlineMember[]>;
+  reactions: ReactionDirectory;
+  clientId: string;
 }
 
 export function ElementsLayer({
@@ -195,6 +218,8 @@ export function ElementsLayer({
   canEdit,
   undo,
   remoteSelections,
+  reactions,
+  clientId,
   ...events
 }: ElementsLayerProps) {
   return (
@@ -205,6 +230,8 @@ export function ElementsLayer({
           {...element}
           {...events}
           remoteSelection={remoteSelections.get(element.id)}
+          votes={reactions.get(element.id)}
+          clientId={clientId}
           selected={selectedIds?.has(element.id) ?? false}
           showHandles={selectedIds?.size === 1 && selectedIds.has(element.id)}
           linking={arrowStart === element.id}

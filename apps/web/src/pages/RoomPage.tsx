@@ -10,6 +10,7 @@ import {
   UNTITLED_BOARD,
   type ArrowStyle,
   type NormalizedRoom,
+  type ReactionEmoji,
   type FontSize,
   type ShapeColor,
   type StrokeColor,
@@ -31,6 +32,7 @@ import {
   ZONE_SWATCHES,
 } from "../components/QuickActionBar";
 import { StatusBanner } from "../components/StatusBanner";
+import { ReactionButtons } from "../components/ReactionButtons";
 import { Toast } from "../components/Toast";
 import { TopBar } from "../components/TopBar";
 import {
@@ -41,6 +43,12 @@ import {
 import { createRoomUiStore, selectObjects } from "../store/ui-store";
 import { RoomAwareness, type OnlineMember } from "../sync/awareness";
 import { duplicateObjects } from "../sync/duplicate";
+import {
+  ReactionsIndex,
+  toggleReaction,
+  type ReactionBurst,
+  type ReactionDirectory,
+} from "../sync/reactions-index";
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
@@ -50,6 +58,7 @@ interface Room {
   undo: UndoController;
   view: NormalizedRoom;
 }
+const MAX_REACTION_BURSTS = 48;
 
 function roomSocketUrl(id: string): string {
   const url = new URL(`/ws/${id}`, window.location.href);
@@ -66,6 +75,10 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [presence, setPresence] = useState<RoomAwareness>();
   const [members, setMembers] = useState<readonly OnlineMember[]>([]);
+  const [reactions, setReactions] = useState<ReactionDirectory>(
+    () => new Map(),
+  );
+  const [bursts, setBursts] = useState<readonly ReactionBurst[]>([]);
   const clientRef = useRef<SyncClient | null>(null);
   const identity = useStore(identityStore, (state) => state.identity);
   const status = useStore(ui, (state) => state.status);
@@ -80,11 +93,30 @@ export function RoomPage({ roomId }: { roomId: string }) {
     let awareness: RoomAwareness | undefined;
     let unsubscribeIdentity: (() => void) | undefined;
     let unsubscribeSelection: (() => void) | undefined;
+    let nextBurstId = 0;
 
     function bind(doc: Y.Doc): void {
       release();
       const roots = getRoomRoots(doc);
       const undo = new UndoController(doc);
+      const index = new ReactionsIndex(doc, (snapshot, added) => {
+        if (abort.signal.aborted) return;
+        setReactions(snapshot);
+        if (client?.status.hasLoadedSnapshot && added.length) {
+          const current = added
+            .slice(-MAX_REACTION_BURSTS)
+            .map(({ elementId, emoji }) => ({
+              id: ++nextBurstId,
+              elementId,
+              emoji,
+            }));
+          setBursts((previous) =>
+            [...previous, ...current].slice(-MAX_REACTION_BURSTS),
+          );
+        }
+      });
+      setReactions(index.snapshot);
+      setBursts([]);
       function updateView(): void {
         if (abort.signal.aborted) return;
         const view = normalizeRoom(roots);
@@ -100,11 +132,18 @@ export function RoomPage({ roomId }: { roomId: string }) {
             ui.setState({ selected: selectObjects(remaining) });
           }
         }
+        setBursts((current) => {
+          const remaining = current.filter(({ elementId }) =>
+            view.elements.has(elementId),
+          );
+          return remaining.length === current.length ? current : remaining;
+        });
         setRoom({ doc, undo, view });
       }
       doc.on("afterTransaction", updateView);
       release = () => {
         doc.off("afterTransaction", updateView);
+        index.destroy();
         undo.destroy();
       };
       updateView();
@@ -221,6 +260,17 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const deletable = Boolean(
     status?.hasLoadedSnapshot && status.state !== "REJECTED",
   );
+  const reactTo = useCallback(
+    (id: string, emoji: ReactionEmoji) => {
+      if (editable && clientRef.current) {
+        toggleReaction(clientRef.current.doc, id, identity.clientId, emoji);
+      }
+    },
+    [editable, identity.clientId],
+  );
+  const finishBurst = useCallback((id: number) => {
+    setBursts((previous) => previous.filter((burst) => burst.id !== id));
+  }, []);
   const duplicate = useCallback(
     (ids: ReadonlySet<string>) => {
       if (!room || !editable) return;
@@ -329,6 +379,10 @@ export function RoomPage({ roomId }: { roomId: string }) {
           canDelete={deletable}
           selectedArrowId={arrow?.id}
           onDuplicate={duplicate}
+          reactions={reactions}
+          bursts={bursts}
+          onReact={reactTo}
+          onBurstEnd={finishBurst}
         />
       ) : (
         <main className="canvas-loading" aria-busy="true">
@@ -362,7 +416,14 @@ export function RoomPage({ roomId }: { roomId: string }) {
           onDuplicate={() => duplicate(new Set([element.id]))}
           canEdit={editable}
           canDelete={deletable}
-        />
+        >
+          <ReactionButtons
+            votes={reactions.get(element.id)}
+            clientId={identity.clientId}
+            canEdit={editable}
+            onReact={(emoji) => reactTo(element.id, emoji)}
+          />
+        </QuickActionBar>
       )}
       {zone && !editing && (
         <QuickActionBar

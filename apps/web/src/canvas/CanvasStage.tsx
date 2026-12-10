@@ -15,6 +15,7 @@ import {
   WORLD_MIN,
   type ElementType,
   type NormalizedRoom,
+  type ReactionEmoji,
   type StrokeColor,
 } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
@@ -26,6 +27,7 @@ import {
 } from "../store/ui-store";
 import type { OnlineMember, RoomAwareness } from "../sync/awareness";
 import type { UndoController } from "../sync/undo-controller";
+import type { ReactionBurst, ReactionDirectory } from "../sync/reactions-index";
 import {
   addArrow,
   addComment,
@@ -113,6 +115,10 @@ interface CanvasStageProps {
   canDelete: boolean;
   selectedArrowId: string | undefined;
   onDuplicate(ids: ReadonlySet<string>): void;
+  reactions: ReactionDirectory;
+  bursts: readonly ReactionBurst[];
+  onReact(id: string, emoji: ReactionEmoji): void;
+  onBurstEnd(id: number): void;
 }
 
 const keys = new Map<string, Tool>([
@@ -151,6 +157,10 @@ export function CanvasStage({
   canDelete,
   selectedArrowId,
   onDuplicate,
+  reactions,
+  bursts,
+  onReact,
+  onBurstEnd,
 }: CanvasStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -1009,6 +1019,9 @@ export function CanvasStage({
           />
           <ElementsLayer
             elements={elements}
+            reactions={reactions}
+            clientId={identity.clientId}
+            onReact={onReact}
             selectedIds={
               selected?.kind === "objects" ? selected.ids : undefined
             }
@@ -1047,6 +1060,27 @@ export function CanvasStage({
           />
           <div className="world-layer-pane layer-awareness" aria-hidden="true">
             <div ref={cursorsRef} className="world-layer-pane" />
+            {bursts.map((burst) => {
+              const element = view.elements.get(burst.elementId);
+              if (!element) return null;
+              return (
+                <span
+                  key={burst.id}
+                  className="reaction-burst-position"
+                  ref={(node) => {
+                    if (node)
+                      node.style.transform = `translate(${element.x + element.w / 2}px, ${element.y + 18}px)`;
+                  }}
+                >
+                  <span
+                    className="reaction-burst"
+                    onAnimationEnd={() => onBurstEnd(burst.id)}
+                  >
+                    {burst.emoji}
+                  </span>
+                </span>
+              );
+            })}
             <div ref={marqueeRef} className="selection-marquee" hidden />
           </div>
         </div>
