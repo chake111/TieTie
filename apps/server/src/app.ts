@@ -52,7 +52,21 @@ export function createApp(
       code: reply.statusCode,
     });
   });
-  app.setErrorHandler((_error, request, reply) => {
+  app.setErrorHandler<{
+    statusCode?: number;
+    headers?: Record<string, string>;
+  }>((error, request, reply) => {
+    const status = error.statusCode;
+    if (
+      typeof status === "number" &&
+      Number.isInteger(status) &&
+      status >= 400 &&
+      status < 500
+    ) {
+      const range = error.headers?.["Content-Range"];
+      if (status === 416 && range) reply.header("Content-Range", range);
+      return reply.code(status).send({ code: "REQUEST_ERROR" });
+    }
     request.log.error({
       event: "http_error",
       connId: request.id,

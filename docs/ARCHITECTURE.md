@@ -476,7 +476,7 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | `PUBLIC_ORIGIN` | `http://localhost:8080` | 站点公网主 Origin，用于 CSP `connect-src` 与默认允许来源 |
 | `ALLOWED_ORIGINS` | *（默认取 `PUBLIC_ORIGIN`）* | WS 握手允许的 Origin 精确白名单（支持逗号分隔多值） |
 | `TRUSTED_PROXY_CIDRS` | `172.28.0.0/24,127.0.0.1/32,::1/128` | 允许信任 `X-Real-IP` 的反代网段白名单 |
-| `DATA_DIR` | `/data` | SQLite 数据库文件目录（挂载持久化 Docker Volume） |
+| `DATA_DIR` | `/data` | SQLite 数据库文件目录。Compose 支持 `/data` 及其子目录，启动时校验持久卷边界。 |
 | `ROOM_IDLE_TTL_DAYS` | `30` | 常规闲置清理天数；`0` 表示关闭全部自动清理 |
 | `EMPTY_ROOM_TTL_HOURS` | `24` | 空房（从未连过 WS 或 0 对象）短周期清理小时数；`ROOM_IDLE_TTL_DAYS=0` 时同步关闭 |
 | `ROOM_IDLE_TTL_SECONDS` | *（空，仅 `NODE_ENV=test` 生效）* | 自动化测试专用短周期 TTL，生产环境启动时显式忽略 |

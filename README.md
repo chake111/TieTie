@@ -29,4 +29,6 @@ docker compose -f deploy/docker-compose.yml down
 docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up --build -d --wait
 ```
 
-SQLite 位于 `app-data` 卷。宿主机每日调用 `sh deploy/backup-sqlite.sh` 可将在线快照写入 `backups` 卷，按 UTC 日期保留最近七份。自定义项目名时，备份任务应使用同一 `COMPOSE_PROJECT_NAME` 和配置文件（`TIETIE_ENV_FILE=.env`）。Caddy 的访问和运行日志位于 `caddy-logs` 卷的 `access.json` 与 `runtime.json`。
+生产入口启动时校验域名及对应的 HTTPS Origin。SQLite 位于 `app-data` 卷，Compose 中的 `DATA_DIR` 可使用 `/data` 或其子目录。曾将数据库放在卷外的实例，升级前应从运行中的旧容器完成在线备份，再把快照恢复至持久卷。
+
+宿主机每日调用 `sh deploy/backup-sqlite.sh` 可将在线快照写入 `backups` 卷，按 UTC 日期保留最近七份。自定义项目名时，备份任务应使用同一 `COMPOSE_PROJECT_NAME` 和配置文件（`TIETIE_ENV_FILE=.env`）。Caddy 的访问和运行日志位于 `caddy-logs` 卷的 `access.json` 与 `runtime.json`。

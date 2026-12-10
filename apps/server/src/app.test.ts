@@ -64,3 +64,14 @@ it("rejects invalid public settings before listening", () => {
     readConfig({ PUBLIC_ORIGIN: "https://board.example.org" }).wsOrigin,
   ).toBe("wss://board.example.org");
 });
+
+it("keeps Compose databases inside the persistent volume", () => {
+  const volume = join(tmpdir(), "tietie-volume");
+  const env = { TIETIE_DATA_VOLUME: volume };
+  const subdir = join(volume, "boards");
+  expect(readConfig({ ...env, DATA_DIR: subdir }).dataDir).toBe(subdir);
+  expect(readConfig({ ...env, DATA_DIR: volume }).dataDir).toBe(volume);
+  expect(() => readConfig({ ...env, DATA_DIR: volume + "-temp" })).toThrow(
+    /volume/,
+  );
+});

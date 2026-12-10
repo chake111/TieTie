@@ -9,6 +9,7 @@ services:
       - path: ${APP_ENV_FILE:-../.env}
         required: false
     environment:
+      TIETIE_DATA_VOLUME: /data
       PORT: ${PORT:-3000}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
     volumes:

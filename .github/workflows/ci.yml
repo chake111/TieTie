@@ -20,6 +20,13 @@ jobs:
           node-version: 22
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm check:code
+      - name: Verify history scanning in a linked worktree
+        shell: bash
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/tietie-linked" HEAD
+          cd "$RUNNER_TEMP/tietie-linked"
+          node scripts/scan-secrets.mjs 2>&1 | tee "$RUNNER_TEMP/tietie-scan.log"
+          grep -Eq '[1-9][0-9]* commits? scanned' "$RUNNER_TEMP/tietie-scan.log"
   smoke:
     name: Docker Compose smoke
     runs-on: ubuntu-latest

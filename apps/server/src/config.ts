@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { schemaVersion, type InstanceConfig } from "@tietie/shared";
 
 function integer(
@@ -15,6 +16,17 @@ function integer(
 }
 
 export function readConfig(env: NodeJS.ProcessEnv) {
+  const dataDir = resolve(env.DATA_DIR || "/data");
+  if (env.TIETIE_DATA_VOLUME) {
+    const pathInVolume = relative(env.TIETIE_DATA_VOLUME, dataDir);
+    if (
+      isAbsolute(pathInVolume) ||
+      pathInVolume === ".." ||
+      pathInVolume.startsWith(".." + sep)
+    ) {
+      throw new Error("DATA_DIR must be inside the mounted data volume");
+    }
+  }
   const origin = new URL(env.PUBLIC_ORIGIN ?? "http://localhost:8080");
   if (
     !["https:", "http:"].includes(origin.protocol) ||
@@ -32,7 +44,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
   };
   return {
     port: integer(env.PORT, 3000, 1, 65535),
-    dataDir: env.DATA_DIR || "/data",
+    dataDir,
     wsOrigin: origin.origin.replace(/^http/, "ws"),
     instance,
   };

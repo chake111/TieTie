@@ -7,10 +7,10 @@
 	format filter {
 		wrap json
 		fields {
-			request>uri regexp "(/r|/ws|/api/rooms)/[A-Za-z0-9_-]+" "$1/[REDACTED]"
+			request>uri delete
 			request>headers delete
 			resp_headers delete
-			msg regexp "(/r|/ws|/api/rooms)/[A-Za-z0-9_-]+" "$1/[REDACTED]"
+			msg regexp "[^[:space:]]*[/?][^[:space:]]*" "[REDACTED]"
 		}
 	}
 }
