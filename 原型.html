@@ -1,0 +1,1828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>☕「半糖不上班」咖啡馆开业倒计时 30 天 · 多人实时协作白板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #F9FAFB;
+      --dot-color: #CBD5E1;
+      --accent: #5B5CE6;
+      --accent-hover: #4A4BD4;
+      --glass-bg: rgba(255, 255, 255, 0.88);
+      --glass-border: rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      font-family: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+      color: #0F172A;
+    }
+
+    /* 现代毛玻璃悬浮胶囊 */
+    .glass-pill {
+      background: var(--glass-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    /* 无限画布微点阵 */
+    .canvas-pane {
+      position: relative;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(var(--dot-color) 1.25px, transparent 1.25px);
+      background-size: 24px 24px;
+      touch-action: none;
+    }
+
+    .world-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    /* 分区背景卡片 */
+    .zone-card {
+      position: absolute;
+      border-radius: 24px;
+      border-width: 1.5px;
+      border-style: dashed;
+      pointer-events: none;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    }
+    .zone-header {
+      position: absolute;
+      top: 16px;
+      left: 18px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      font-size: 13px;
+      font-weight: 700;
+      color: #1E293B;
+      letter-spacing: -0.01em;
+    }
+
+    /* 便签与图形基础样式 */
+    .board-el {
+      position: absolute;
+      transition: box-shadow 0.15s ease, outline-color 0.15s ease;
+      cursor: grab;
+      z-index: 10;
+    }
+    .board-el:active {
+      cursor: grabbing;
+    }
+    .board-el.is-sticky {
+      border-radius: 14px;
+      box-shadow: 0 10px 24px -6px rgba(15, 23, 42, 0.09), 0 3px 8px -2px rgba(15, 23, 42, 0.04);
+      border: 1px solid rgba(15, 23, 42, 0.06);
+    }
+    .board-el.is-rect {
+      border-radius: 16px;
+      box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.06);
+      border: 2px solid rgba(15, 23, 42, 0.1);
+    }
+    .board-el.is-circle {
+      border-radius: 9999px;
+      box-shadow: 0 6px 18px -4px rgba(15, 23, 42, 0.06);
+      border: 2px solid rgba(15, 23, 42, 0.1);
+    }
+
+    /* 选中态 */
+    .board-el.selected {
+      outline: 2.5px solid var(--accent);
+      outline-offset: 2px;
+      box-shadow: 0 14px 32px -6px rgba(91, 92, 230, 0.2);
+      z-index: 20;
+    }
+
+    /* 双屏对侧实时选中态 */
+    .board-el.peer-selected-pink {
+      outline: 2.5px solid #EC4899;
+      outline-offset: 3px;
+    }
+    .board-el.peer-selected-indigo {
+      outline: 2.5px solid #5B5CE6;
+      outline-offset: 3px;
+    }
+
+    /* 虚拟协作者悬停高亮 */
+    .board-el.collab-highlight-pink {
+      outline: 2.5px solid #EC4899;
+      outline-offset: 3px;
+    }
+    .board-el.collab-highlight-orange {
+      outline: 2.5px solid #F97316;
+      outline-offset: 3px;
+    }
+
+    /* 选中角点装饰 */
+    .selection-handle {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      background: #FFFFFF;
+      border: 2px solid var(--accent);
+      border-radius: 3px;
+      pointer-events: none;
+      display: none;
+    }
+    .board-el.selected .selection-handle {
+      display: block;
+    }
+
+    /* 文本编辑态 */
+    .el-content {
+      width: 100%;
+      height: 100%;
+      outline: none;
+      word-break: break-word;
+      white-space: pre-wrap;
+      line-height: 1.5;
+      color: #1E293B;
+    }
+    .el-content[contenteditable="true"] {
+      user-select: text;
+      cursor: text;
+    }
+
+    /* 批注气泡卡片 */
+    .comment-bubble {
+      position: absolute;
+      z-index: 30;
+      cursor: grab;
+      transition: box-shadow 0.15s ease, transform 0.12s ease;
+    }
+    .comment-bubble:active {
+      cursor: grabbing;
+    }
+    .comment-card {
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid rgba(15, 23, 42, 0.1);
+      border-radius: 16px 16px 16px 4px;
+      box-shadow: 0 10px 28px -6px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
+      width: 248px;
+      padding: 10px 12px;
+    }
+    .comment-pin {
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px 9999px 9999px 4px;
+      background: #FFFFFF;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    /* 连线中点文字标签 */
+    .connector-label {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      padding: 3px 10px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 1.5px solid;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 25;
+    }
+
+    /* 虚拟与镜像光标 */
+    .remote-cursor {
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+      z-index: 45;
+      will-change: transform;
+    }
+
+    /* 飘浮表情动画 */
+    @keyframes floatUpFade {
+      0% { transform: translateY(0) scale(0.7); opacity: 0; }
+      20% { transform: translateY(-10px) scale(1.15); opacity: 1; }
+      100% { transform: translateY(-48px) scale(0.95); opacity: 0; }
+    }
+    .floating-emoji {
+      position: absolute;
+      pointer-events: none;
+      font-size: 22px;
+      z-index: 50;
+      animation: floatUpFade 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* 工具栏按钮 */
+    .tool-btn {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      color: #475569;
+      transition: all 0.15s ease;
+    }
+    .tool-btn:hover {
+      background: rgba(15, 23, 42, 0.05);
+      color: #0F172A;
+    }
+    .tool-btn.active {
+      background: #EEF2FF;
+      color: var(--accent);
+    }
+    .tool-btn::after {
+      content: attr(data-tip);
+      position: absolute;
+      bottom: calc(100% + 10px);
+      left: 50%;
+      transform: translateX(-50%) translateY(4px);
+      background: #0F172A;
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 9px;
+      border-radius: 6px;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.15s ease;
+    }
+    .tool-btn:hover::after {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .popover-panel {
+      transform-origin: bottom center;
+      animation: popIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateX(-50%) scale(0.94) translateY(6px); }
+      to { opacity: 1; transform: translateX(-50%) scale(1) translateY(0); }
+    }
+
+    /* 便签 / 图形文字：字号与版式用静态类，保证“自动长高”首次测量就准确 */
+    .el-content.fs-sm { font-size: 13px; }
+    .el-content.fs-md { font-size: 16px; }
+    .el-content.fs-lg { font-size: 19px; font-weight: 500; }
+    .el-content.is-sticky-text { display: flex; align-items: flex-start; text-align: left; padding: 14px 14px 28px; }
+    .el-content.is-shape-text { display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 600; padding: 12px; }
+
+    /* 弹层展开时隐藏该按钮的 tooltip，避免 tooltip 被弹层压出一条黑边 */
+    .relative:has(> .popover-panel:not(.hidden)) > .tool-btn::after { display: none; }
+
+    /* 头像叠放：左侧在上，保证每个头像的文字与在线绿点完整可见 */
+    .avatar-stack > div:nth-child(1) { z-index: 5; }
+    .avatar-stack > div:nth-child(2) { z-index: 4; }
+    .avatar-stack > div:nth-child(3) { z-index: 3; }
+    .avatar-stack > div:nth-child(4) { z-index: 2; }
+    .avatar-stack > div:nth-child(5) { z-index: 1; }
+
+    /* 窄屏：工具栏按钮收窄，9 个按钮 + 分隔线能放进 390px */
+    @media (max-width: 480px) {
+      .tool-btn { width: 33px; height: 38px; }
+    }
+
+    .cursor-hand { cursor: grab !important; }
+    .cursor-hand:active { cursor: grabbing !important; }
+    .cursor-crosshair { cursor: crosshair !important; }
+  </style>
+</head>
+<body class="w-screen h-screen overflow-hidden">
+
+  <!-- ==================== 顶部悬浮栏 ==================== -->
+  <header class="fixed top-4 left-4 right-4 z-50 flex items-center justify-between pointer-events-none gap-3">
+    <!-- 左侧毛玻璃胶囊：返回 + 品牌图标 + 可双击改名标题 -->
+    <div class="glass-pill pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-2xl max-w-[48vw]">
+      <button id="btn-back" title="返回入口页" class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-900/5 transition shrink-0">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <div class="w-px h-5 bg-slate-200 shrink-0"></div>
+      <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 flex items-center justify-center shadow-sm shrink-0 text-sm">☕</div>
+      <div id="board-title-wrap" class="group flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-slate-900/5 transition cursor-text min-w-0">
+        <span id="board-title" class="text-sm font-semibold text-slate-800 truncate outline-none" title="双击修改白板标题">☕「半糖不上班」咖啡馆开业倒计时 30 天</span>
+        <svg class="w-3.5 h-3.5 text-slate-400 opacity-0 group-hover:opacity-100 transition shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+      </div>
+    </div>
+
+    <!-- 右侧毛玻璃胶囊：5人在线头像组 + 一键双屏演示 + 邀请协作 -->
+    <div class="glass-pill pointer-events-auto flex items-center gap-2.5 px-2.5 py-1.5 rounded-2xl">
+      <div class="avatar-stack hidden lg:flex items-center -space-x-2 mr-1">
+        <div class="relative group">
+          <div class="w-8 h-8 rounded-full bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center ring-2 ring-white shadow-sm cursor-default">你</div>
+          <span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-white rounded-full"></span>
+          <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 px-2 py-1 bg-slate-900 text-white text-[11px] rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition">你 · 房主</div>
+        </div>
+        <div class="relative group">
+          <div class="w-8 h-8 rounded-full bg-pink-500 text-white text-xs font-semibold flex items-center justify-center ring-2 ring-white shadow-sm cursor-default">满</div>
+          <span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-white rounded-full"></span>
+          <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 px-2 py-1 bg-slate-900 text-white text-[11px] rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition">小满 · 咖啡师</div>
+        </div>
+        <div class="relative group">
+          <div class="w-8 h-8 rounded-full bg-orange-500 text-white text-xs font-semibold flex items-center justify-center ring-2 ring-white shadow-sm cursor-default">杰</div>
+          <span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-white rounded-full"></span>
+          <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 px-2 py-1 bg-slate-900 text-white text-[11px] rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition">阿杰 · 抠门管账</div>
+        </div>
+        <div class="relative group">
+          <div class="w-8 h-8 rounded-full bg-violet-500 text-white text-xs font-semibold flex items-center justify-center ring-2 ring-white shadow-sm cursor-default">CC</div>
+          <span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-white rounded-full"></span>
+          <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 px-2 py-1 bg-slate-900 text-white text-[11px] rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition">CC · 审美担当</div>
+        </div>
+        <div class="relative group">
+          <div class="w-8 h-8 rounded-full bg-sky-500 text-white text-xs font-semibold flex items-center justify-center ring-2 ring-white shadow-sm cursor-default">壮</div>
+          <span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-400 border-2 border-white rounded-full"></span>
+          <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 px-2 py-1 bg-slate-900 text-white text-[11px] rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition">大壮 · 盯装修</div>
+        </div>
+      </div>
+
+      <div class="hidden lg:block w-px h-5 bg-slate-200"></div>
+
+      <!-- 一键双屏演示 -->
+      <button id="btn-split-mode" title="一键双屏演示（模拟两个人同时在线）" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 text-indigo-600 bg-indigo-50 hover:bg-indigo-100/80 ring-1 ring-indigo-200/70 transition">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>
+        <span id="split-btn-label" class="hidden sm:inline">一键双屏演示</span>
+      </button>
+
+      <!-- 邀请协作 -->
+      <button id="btn-invite" title="邀请协作" class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 text-white bg-[#5B5CE6] hover:bg-[#4A4BD4] shadow-sm shadow-indigo-500/25 transition active:scale-[0.98]">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span class="hidden sm:inline">邀请协作</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== 主画布工作区 ==================== -->
+  <main id="workspace" class="w-full h-full flex">
+    <!-- 主视角画布（Pane 0） -->
+    <section id="pane-0" class="canvas-pane flex-1 h-full relative" data-pane="0">
+      <div id="badge-pane-0" class="hidden absolute top-20 left-4 z-30 glass-pill px-3 py-1 rounded-full text-xs font-semibold text-indigo-600 flex items-center gap-1.5 pointer-events-none">
+        <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
+        你的视角 · 房主
+      </div>
+      <div class="world-layer" id="world-0">
+        <div class="zones-layer" id="zones-0"></div>
+        <div class="elements-layer" id="elements-0"></div>
+        <svg id="svg-0" class="overflow-visible absolute top-0 left-0 pointer-events-none" style="z-index:5" width="1" height="1">
+          <defs class="svg-defs"></defs>
+          <g class="arrows-group"></g>
+        </svg>
+        <svg id="svg-strokes-0" class="overflow-visible absolute top-0 left-0 pointer-events-none" style="z-index:20" width="1" height="1">
+          <g class="arrowheads-group"></g>
+          <g class="strokes-group"></g>
+        </svg>
+        <div class="labels-layer" id="labels-0"></div>
+        <div class="comments-layer" id="comments-0"></div>
+        <div class="cursors-layer" id="cursors-0"></div>
+      </div>
+    </section>
+
+    <!-- 双屏分割线 -->
+    <div id="split-divider" class="hidden w-[3px] h-full bg-indigo-500/20 relative z-30 shrink-0">
+      <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-12 rounded-full glass-pill flex items-center justify-center text-indigo-500 shadow-md">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 18 6-6-6-6"/><path d="m15 18-6-6 6-6" opacity="0.4"/></svg>
+      </div>
+    </div>
+
+    <!-- 访客分身视角画布（Pane 1） -->
+    <section id="pane-1" class="hidden canvas-pane flex-1 h-full relative" data-pane="1">
+      <div id="badge-pane-1" class="absolute top-20 left-4 z-30 glass-pill px-3 py-1 rounded-full text-xs font-semibold text-pink-600 flex items-center gap-1.5 pointer-events-none">
+        <span class="w-2 h-2 rounded-full bg-pink-500 animate-pulse"></span>
+        访客分身窗口 · 路过的橘猫
+      </div>
+      <div class="world-layer" id="world-1">
+        <div class="zones-layer" id="zones-1"></div>
+        <div class="elements-layer" id="elements-1"></div>
+        <svg id="svg-1" class="overflow-visible absolute top-0 left-0 pointer-events-none" style="z-index:5" width="1" height="1">
+          <defs class="svg-defs"></defs>
+          <g class="arrows-group"></g>
+        </svg>
+        <svg id="svg-strokes-1" class="overflow-visible absolute top-0 left-0 pointer-events-none" style="z-index:20" width="1" height="1">
+          <g class="arrowheads-group"></g>
+          <g class="strokes-group"></g>
+        </svg>
+        <div class="labels-layer" id="labels-1"></div>
+        <div class="comments-layer" id="comments-1"></div>
+        <div class="cursors-layer" id="cursors-1"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== 选中态悬浮快捷操作条 ==================== -->
+  <div id="quick-action-bar" class="hidden fixed z-50 glass-pill px-2 py-1.5 rounded-2xl flex items-center gap-1.5 -translate-x-1/2">
+    <div class="flex items-center gap-1 px-1">
+      <button class="qa-color w-[22px] h-[22px] rounded-full border border-slate-900/10 hover:scale-110 transition" data-color="#FEF08A" style="background:#FEF08A" title="柠檬黄"></button>
+      <button class="qa-color w-[22px] h-[22px] rounded-full border border-slate-900/10 hover:scale-110 transition" data-color="#FBCFE8" style="background:#FBCFE8" title="樱花粉"></button>
+      <button class="qa-color w-[22px] h-[22px] rounded-full border border-slate-900/10 hover:scale-110 transition" data-color="#BAE6FD" style="background:#BAE6FD" title="晴空蓝"></button>
+      <button class="qa-color w-[22px] h-[22px] rounded-full border border-slate-900/10 hover:scale-110 transition" data-color="#BBF7D0" style="background:#BBF7D0" title="薄荷绿"></button>
+    </div>
+    <div class="w-px h-4 bg-slate-200"></div>
+    <span class="text-[12px] font-bold text-slate-400 select-none" title="便签字号">Aa</span>
+    <div class="flex items-center bg-slate-100/80 rounded-lg p-0.5 text-[12px] font-medium">
+      <button class="qa-size px-2 py-1 rounded-md text-slate-600 hover:text-slate-900 transition" data-size="sm">小</button>
+      <button class="qa-size px-2 py-1 rounded-md text-slate-600 hover:text-slate-900 transition" data-size="md">中</button>
+      <button class="qa-size px-2 py-1 rounded-md text-slate-600 hover:text-slate-900 transition" data-size="lg">大</button>
+    </div>
+    <div class="w-px h-4 bg-slate-200"></div>
+    <!-- 表情贴纸回应 -->
+    <div class="relative">
+      <button id="qa-emoji-btn" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 transition" title="贴表情回应">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
+      </button>
+      <div id="qa-emoji-picker" class="hidden popover-panel absolute bottom-full left-1/2 -translate-x-1/2 mb-2 glass-pill px-2 py-1.5 rounded-2xl flex items-center gap-1">
+        <button class="emoji-pick w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base transition hover:scale-110" data-emoji="🔥">🔥</button>
+        <button class="emoji-pick w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base transition hover:scale-110" data-emoji="❤️">❤️</button>
+        <button class="emoji-pick w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base transition hover:scale-110" data-emoji="👍">👍</button>
+        <button class="emoji-pick w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base transition hover:scale-110" data-emoji="💀">💀</button>
+        <button class="emoji-pick w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-base transition hover:scale-110" data-emoji="😂">😂</button>
+      </div>
+    </div>
+    <button id="qa-duplicate" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 transition" title="复制副本">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+    </button>
+    <button id="qa-delete" class="w-7 h-7 rounded-lg flex items-center justify-center text-rose-500 hover:bg-rose-50 transition" title="删除 (Delete)">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+    </button>
+  </div>
+
+  <!-- ==================== 底部居中悬浮工具栏 ==================== -->
+  <nav class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 glass-pill px-2 py-1.5 rounded-2xl flex items-center gap-1">
+    <button class="tool-btn active" data-tool="select" data-tip="选择 (V)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="m13 13 6 6"/></svg>
+    </button>
+
+    <button class="tool-btn" data-tool="hand" data-tip="抓手拖拽 (H / 空格)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v0"/><path d="M14 10V4a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2v0a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+    </button>
+
+    <div class="w-px h-6 bg-slate-200 mx-1"></div>
+
+    <!-- 新增便签 -->
+    <div class="relative">
+      <button class="tool-btn" id="btn-tool-sticky" data-tool="sticky" data-tip="新增便签 (N)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="#FDE047" fill-opacity="0.85"/><path d="M14 21v-5a2 2 0 0 1 2-2h5"/></svg>
+      </button>
+      <div id="popover-sticky" class="hidden popover-panel absolute bottom-full left-1/2 -translate-x-1/2 mb-3 glass-pill px-2.5 py-2 rounded-2xl flex items-center gap-2">
+        <span class="text-[12px] font-medium text-slate-500 pl-0.5 pr-1 whitespace-nowrap select-none">新建便签</span>
+        <button class="spawn-sticky w-7 h-7 rounded-xl border border-slate-900/10 shadow-sm hover:scale-110 transition" data-color="#FEF08A" style="background:#FEF08A" title="柠檬黄"></button>
+        <button class="spawn-sticky w-7 h-7 rounded-xl border border-slate-900/10 shadow-sm hover:scale-110 transition" data-color="#FBCFE8" style="background:#FBCFE8" title="樱花粉"></button>
+        <button class="spawn-sticky w-7 h-7 rounded-xl border border-slate-900/10 shadow-sm hover:scale-110 transition" data-color="#BAE6FD" style="background:#BAE6FD" title="晴空蓝"></button>
+        <button class="spawn-sticky w-7 h-7 rounded-xl border border-slate-900/10 shadow-sm hover:scale-110 transition" data-color="#BBF7D0" style="background:#BBF7D0" title="薄荷绿"></button>
+      </div>
+    </div>
+
+    <!-- 基础图形 -->
+    <div class="relative">
+      <button class="tool-btn" id="btn-tool-shape" data-tool="shape" data-tip="基础图形 (R / O)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="10" rx="2"/><circle cx="16.5" cy="16.5" r="4.5"/></svg>
+      </button>
+      <div id="popover-shape" class="hidden popover-panel absolute bottom-full left-1/2 -translate-x-1/2 mb-3 glass-pill px-2 py-1.5 rounded-2xl flex items-center gap-1">
+        <button class="spawn-shape flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition whitespace-nowrap" data-shape="rect">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="3"/></svg>
+          矩形 (R)
+        </button>
+        <button class="spawn-shape flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-700 hover:bg-slate-100 transition whitespace-nowrap" data-shape="circle">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>
+          圆形 (O)
+        </button>
+      </div>
+    </div>
+
+    <!-- 箭头连线 -->
+    <button class="tool-btn" data-tool="arrow" data-tip="箭头连线 (L)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5"/><path d="M11 5h8v8"/></svg>
+    </button>
+
+    <!-- 自由画笔 -->
+    <div class="relative">
+      <button class="tool-btn" id="btn-tool-pen" data-tool="pen" data-tip="自由画笔 (P)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+      </button>
+      <div id="popover-pen" class="hidden popover-panel absolute bottom-full left-1/2 -translate-x-1/2 mb-3 glass-pill px-2.5 py-2 rounded-2xl flex items-center gap-2">
+        <span class="text-[12px] font-medium text-slate-500 pl-0.5 pr-1 whitespace-nowrap select-none">画笔颜色</span>
+        <button class="pen-color w-5 h-5 rounded-full ring-2 ring-offset-1 ring-indigo-500 transition hover:scale-110" data-color="#1E293B" style="background:#1E293B" title="墨黑"></button>
+        <button class="pen-color w-5 h-5 rounded-full transition hover:scale-110" data-color="#5B5CE6" style="background:#5B5CE6" title="靛蓝"></button>
+        <button class="pen-color w-5 h-5 rounded-full transition hover:scale-110" data-color="#F97316" style="background:#F97316" title="珊瑚橙"></button>
+        <button class="pen-color w-5 h-5 rounded-full transition hover:scale-110" data-color="#10B981" style="background:#10B981" title="翡翠绿"></button>
+      </div>
+    </div>
+
+    <!-- 新增评论气泡 -->
+    <button class="tool-btn" data-tool="comment" data-tip="添加批注气泡 (C)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+    </button>
+
+    <div class="w-px h-6 bg-slate-200 mx-1"></div>
+
+    <!-- 撤销 / 重做 -->
+    <button id="btn-undo" class="tool-btn" data-tip="撤销 (Ctrl+Z)">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+    </button>
+    <button id="btn-redo" class="tool-btn" data-tip="重做 (Ctrl+Y)">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
+    </button>
+  </nav>
+
+  <!-- ==================== 右下角迷你控制条 ==================== -->
+  <aside class="fixed bottom-5 right-4 z-50 hidden md:flex items-center gap-2">
+    <div class="glass-pill px-1.5 py-1 rounded-2xl flex items-center gap-0.5 text-xs font-medium text-slate-600">
+      <button id="btn-zoom-out" class="w-7 h-7 rounded-xl flex items-center justify-center hover:bg-slate-900/5 hover:text-slate-900 transition" title="缩小">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14"/></svg>
+      </button>
+      <button id="btn-zoom-fit" class="px-2 h-7 rounded-xl hover:bg-slate-900/5 hover:text-slate-900 transition min-w-[48px] text-center" title="点击自适应全览 3 个分区">100%</button>
+      <button id="btn-zoom-in" class="w-7 h-7 rounded-xl flex items-center justify-center hover:bg-slate-900/5 hover:text-slate-900 transition" title="放大">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+      </button>
+    </div>
+
+    <!-- 呼叫/暂停虚拟协作者 -->
+    <button id="btn-toggle-bots" class="glass-pill w-9 h-9 rounded-2xl flex items-center justify-center text-indigo-600 bg-indigo-50/90 hover:bg-indigo-100/80 transition" title="隐藏/唤醒模拟协作者（小满 & 阿杰）">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    </button>
+
+    <!-- 快捷键提示 -->
+    <div class="relative">
+      <button id="btn-shortcuts" class="glass-pill w-9 h-9 rounded-2xl flex items-center justify-center text-slate-600 hover:text-slate-900 transition" title="快捷键提示">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+      </button>
+      <div id="popover-shortcuts" class="hidden absolute bottom-full right-0 mb-3 w-72 glass-pill p-3.5 rounded-2xl text-xs text-slate-600 space-y-2">
+        <div class="font-semibold text-slate-800 pb-1 border-b border-slate-200/70">常用快捷键</div>
+        <div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap">拖动画布</span><kbd class="px-1.5 py-0.5 bg-slate-100 rounded text-[11px] font-mono text-slate-700">空格 + 拖拽</kbd></div>
+        <div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap">缩放画布</span><kbd class="px-1.5 py-0.5 bg-slate-100 rounded text-[11px] font-mono text-slate-700">鼠标滚轮</kbd></div>
+        <div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap">编辑文字</span><kbd class="px-1.5 py-0.5 bg-slate-100 rounded text-[11px] font-mono text-slate-700">双击元素</kbd></div>
+        <div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap">工具切换</span><kbd class="px-1.5 py-0.5 bg-slate-100 rounded text-[11px] font-mono text-slate-700">V H N R O L P C</kbd></div>
+        <div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap">删除选中</span><kbd class="px-1.5 py-0.5 bg-slate-100 rounded text-[11px] font-mono text-slate-700">Delete</kbd></div>
+        <div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap">撤销 / 重做</span><kbd class="px-1.5 py-0.5 bg-slate-100 rounded text-[11px] font-mono text-slate-700">Ctrl+Z / Y</kbd></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 轻提示 Toast 容器 ==================== -->
+  <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-[60] pointer-events-none flex flex-col items-center gap-2"></div>
+
+  <script>
+    (function () {
+      // ==================== 1. 预设《半糖不上班》咖啡馆头脑风暴数据集 ====================
+      const state = {
+        tool: 'select', // select | hand | arrow | pen | comment
+        penColor: '#1E293B',
+        selectedId: null,
+        selectedPane: 0,
+        activePane: 0,
+        arrowStartId: null,
+        isSplitMode: false,
+        botsEnabled: true,
+        spacePressed: false,
+
+        zones: [
+          { id: 'zone-ideas', title: '💡 野生灵感池（先别管钱，尽管吹）', bgColor: '#F8FAFC', borderColor: '#CBD5E1', x: 60, y: 80, width: 440, height: 680 },
+          { id: 'zone-pending', title: '🚧 待拍板 & 救命卡点（这周必须定！）', bgColor: '#FFFBEB', borderColor: '#FDE68A', x: 550, y: 80, width: 440, height: 680 },
+          { id: 'zone-decided', title: '✅ 已拍板（谁反悔请喝一周美式）', bgColor: '#F0FDF4', borderColor: '#BBF7D0', x: 1040, y: 80, width: 440, height: 680 }
+        ],
+
+        elements: [
+          // 区域 1：野生灵感池
+          { id: 'note-1', type: 'sticky', author: '小满', color: '#FEF08A', x: 90, y: 150, w: 185, h: 195, fontSize: 'md', text: '开业限定特调叫「周一续命水」：冷萃 + 黄皮果汁 + 气泡水，喝完直接灵魂归位！', reactions: { '🔥': 4, '❤️': 3 }, userReacted: {} },
+          { id: 'note-2', type: 'sticky', author: 'CC', color: '#FBCFE8', x: 295, y: 165, w: 185, h: 195, fontSize: 'md', text: '门口摆两张克米特椅 + 露营小桌，立个「摸鱼专座」小木牌，打工人路过必拍照📸', reactions: { '👍': 5, '👀': 2 }, userReacted: {} },
+          { id: 'note-3', type: 'sticky', author: '大壮', color: '#BAE6FD', x: 95, y: 375, w: 185, h: 195, fontSize: 'md', text: '搞个「带狗进店免费送爪爪奶泡」，精准拿捏周边遛狗大军，口碑直接起飞🐶', reactions: { '🐶': 6, '🔥': 2 }, userReacted: {} },
+          { id: 'note-4', type: 'sticky', author: '小满', color: '#BBF7D0', x: 295, y: 400, w: 185, h: 195, fontSize: 'md', text: '大胆提议：要不要试下「折耳根 Dirty」？火了直接上本地热搜，不火咱自己喝……', reactions: { '💀': 5, '🙅': 3 }, userReacted: {} },
+
+          // 区域 2：待拍板 & 救命卡点
+          { id: 'note-5', type: 'sticky', author: '小满', color: '#FBCFE8', x: 585, y: 160, w: 195, h: 195, fontSize: 'md', text: '意式机到底买二手辣妈(La Marzocco)还是全新国产品牌？差价快4万了，钱包在滴血💸', reactions: { '😭': 3 }, userReacted: {} },
+          { id: 'note-6', type: 'sticky', author: '大壮', color: '#FEF08A', x: 780, y: 310, w: 190, h: 195, fontSize: 'md', text: '外摆区物业和城管到底让不让放椅子啊？昨天路过隔壁奶茶店，桌椅全收屋里去了……', reactions: { '⚠️': 2, '😰': 2 }, userReacted: {} },
+          { id: 'note-7', type: 'sticky', author: 'CC', color: '#BAE6FD', x: 600, y: 515, w: 195, h: 195, fontSize: 'md', text: '开业第一周请不请本地探店博主？问了俩，一个报价3000，一个免费喝置换就行，纠结！', reactions: { '🤔': 3 }, userReacted: {} },
+
+          // 区域 3：已拍板
+          { id: 'note-8', type: 'sticky', author: 'CC', color: '#BBF7D0', x: 1070, y: 150, w: 185, h: 195, fontSize: 'md', text: '店名定了！就叫「半糖不上班 Half-Day」，门头奶油白 + 复古墨绿，yyds✨', reactions: { '🎉': 6, '❤️': 4 }, userReacted: {} },
+          { id: 'note-9', type: 'sticky', author: '阿杰', color: '#FEF08A', x: 1275, y: 165, w: 185, h: 195, fontSize: 'md', text: '自带杯立减 5 块！环保又省打包杯成本，还能顺嘴夸客人杯子好看拉近距离', reactions: { '👍': 4 }, userReacted: {} },
+          { id: 'note-10', type: 'sticky', author: '小满', color: '#BAE6FD', x: 1075, y: 380, w: 185, h: 195, fontSize: 'md', text: '基础菜单死磕 8 款：美式/拿铁/澳白/Dirty + 2款手冲 + 2款季节特调，拒绝选择困难症', reactions: { '🔥': 3, '👏': 2 }, userReacted: {} },
+          { id: 'note-11', type: 'sticky', author: '阿杰', color: '#BBF7D0', x: 1275, y: 420, w: 185, h: 195, fontSize: 'md', text: '试营业定在 5 月 18 日周六早 9 点！前 50 杯半价，朋友圈已经开始偷偷造势了', reactions: { '🚀': 5 }, userReacted: {} }
+        ],
+
+        arrows: [
+          { id: 'conn-1', fromId: 'note-2', toId: 'note-6', color: '#F59E0B', style: 'dashed', label: '先去物业问清楚再下单买椅子！' },
+          { id: 'conn-2', fromId: 'note-1', toId: 'note-10', color: '#10B981', style: 'solid', label: '已入选 2 款季节特调之一 🏆' },
+          { id: 'conn-3', fromId: 'note-7', toId: 'note-11', color: '#3B82F6', style: 'solid', label: '置换那位约 5.19 周日来拍' }
+        ],
+
+        comments: [
+          { id: 'comment-1', author: '阿杰 · 管账的', avatarText: '杰', avatarColor: '#EF4444', x: 782, y: 140, text: '@小满 别做梦了！买辣妈下个月房租咱得去天桥卖艺，听哥的先上国产顶配！', collapsed: false },
+          { id: 'comment-2', author: 'CC · 审美担当', avatarText: 'CC', avatarColor: '#8B5CF6', x: 270, y: 625, text: '@小满 救命，谁同意上架这玩意我当场退股！！放过无辜路人吧😂', collapsed: false },
+          { id: 'comment-3', author: '大壮 · 盯装修', avatarText: '壮', avatarColor: '#0EA5E9', x: 1075, y: 650, text: '@所有人 招牌师傅说明天出打样图，我拍群里大伙瞅一眼绿得正不正', collapsed: false }
+        ],
+
+        strokes: [],
+        history: [],
+        historyIndex: -1
+      };
+
+      // 双视口引用
+      const viewports = [0, 1].map(i => ({
+        panX: 0, panY: 0, zoom: 1,
+        el: document.getElementById(`pane-${i}`),
+        world: document.getElementById(`world-${i}`),
+        zonesLayer: document.getElementById(`zones-${i}`),
+        elementsLayer: document.getElementById(`elements-${i}`),
+        svg: document.getElementById(`svg-${i}`),
+        labelsLayer: document.getElementById(`labels-${i}`),
+        commentsLayer: document.getElementById(`comments-${i}`),
+        cursorsLayer: document.getElementById(`cursors-${i}`)
+      }));
+
+      // 双屏镜像光标
+      const peerCursors = {
+        0: { visible: false, x: 0, y: 0, name: '你 · 房主', color: '#5B5CE6' },
+        1: { visible: false, x: 0, y: 0, name: '路过的橘猫', color: '#EC4899' }
+      };
+
+      // 两位虚拟协作者（小满 & 阿杰）
+      const virtualUsers = [
+        {
+          id: 'bot-1',
+          name: '小满 · 咖啡师',
+          color: '#EC4899',
+          highlightClass: 'collab-highlight-pink',
+          x: 100, y: 590, targetX: 104, targetY: 592,
+          focusNotes: ['note-4', 'note-1', 'note-10'],
+          messages: ['正在偷偷给折耳根Dirty辩护...', '周一续命水真的好喝！', '8款基础菜单很稳'],
+          status: '正在偷偷给折耳根Dirty辩护...',
+          highlightId: 'note-4',
+          nextActionTime: Date.now() + 2400
+        },
+        {
+          id: 'bot-2',
+          name: '阿杰 · 抠门管账',
+          color: '#F97316',
+          highlightClass: 'collab-highlight-orange',
+          x: 815, y: 548, targetX: 818, targetY: 550,
+          focusNotes: ['note-5', 'note-9', 'note-11'],
+          messages: ['正在疯狂按计算器...', '这预算绝对不能超！', '自带杯能省不少打包费'],
+          status: '正在疯狂按计算器...',
+          highlightId: 'note-5',
+          nextActionTime: Date.now() + 3200
+        }
+      ];
+
+      // ==================== 2. 辅助工具与历史栈 ====================
+      function uid(prefix = 'id') {
+        return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      }
+
+      function showToast(msg) {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        toast.className = 'glass-pill px-4 py-2 rounded-full text-xs font-medium text-slate-800 shadow-lg flex items-center gap-2 transition-all duration-300 opacity-0 -translate-y-2';
+        toast.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[#5B5CE6]"></span><span>${msg}</span>`;
+        container.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.remove('opacity-0', '-translate-y-2'));
+        setTimeout(() => {
+          toast.classList.add('opacity-0', '-translate-y-2');
+          setTimeout(() => toast.remove(), 300);
+        }, 2400);
+      }
+
+      function saveHistory() {
+        const snap = JSON.stringify({
+          elements: state.elements,
+          arrows: state.arrows,
+          comments: state.comments,
+          strokes: state.strokes
+        });
+        if (state.historyIndex < state.history.length - 1) {
+          state.history = state.history.slice(0, state.historyIndex + 1);
+        }
+        state.history.push(snap);
+        if (state.history.length > 40) state.history.shift();
+        state.historyIndex = state.history.length - 1;
+        updateUndoRedoUI();
+      }
+
+      function undo() {
+        if (state.historyIndex <= 0) return;
+        state.historyIndex--;
+        restoreHistory();
+        showToast('已撤销上一步操作');
+      }
+
+      function redo() {
+        if (state.historyIndex >= state.history.length - 1) return;
+        state.historyIndex++;
+        restoreHistory();
+        showToast('已重做');
+      }
+
+      function restoreHistory() {
+        const snap = JSON.parse(state.history[state.historyIndex]);
+        state.elements = snap.elements;
+        state.arrows = snap.arrows;
+        state.comments = snap.comments;
+        state.strokes = snap.strokes;
+        if (!state.elements.find(e => e.id === state.selectedId)) state.selectedId = null;
+        renderAll();
+        updateUndoRedoUI();
+      }
+
+      function updateUndoRedoUI() {
+        document.getElementById('btn-undo').style.opacity = state.historyIndex > 0 ? '1' : '0.35';
+        document.getElementById('btn-redo').style.opacity = state.historyIndex < state.history.length - 1 ? '1' : '0.35';
+      }
+
+      // ==================== 3. 智能自适应居中视野（Auto-Fit） ====================
+      function fitViewportToBoard(paneIdx) {
+        const vp = viewports[paneIdx];
+        const rect = vp.el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return;
+
+        // 3个分区总边界：x: 60..1480 (w=1420), y: 70..760 (h=690)
+        const minX = 60, maxX = 1480, minY = 72, maxY = 768;
+        const contentW = maxX - minX;
+        const contentH = maxY - minY;
+
+        const padX = state.isSplitMode ? 40 : 56;
+        const padTop = 84;
+        const padBottom = 96;
+
+        const availW = Math.max(200, rect.width - padX * 2);
+        const availH = Math.max(200, rect.height - padTop - padBottom);
+
+        const zoom = Math.min(1.05, Math.max(0.32, Math.min(availW / contentW, availH / contentH)));
+        const centerX = (minX + maxX) / 2;
+        const centerY = (minY + maxY) / 2;
+
+        vp.zoom = zoom;
+        vp.panX = rect.width / 2 - centerX * zoom;
+        vp.panY = padTop + availH / 2 - centerY * zoom;
+        applyViewportTransform(paneIdx);
+      }
+
+      function applyViewportTransform(paneIdx) {
+        const vp = viewports[paneIdx];
+        vp.world.style.transform = `translate(${vp.panX}px, ${vp.panY}px) scale(${vp.zoom})`;
+        const gridSize = 24 * vp.zoom;
+        vp.el.style.backgroundSize = `${gridSize}px ${gridSize}px`;
+        vp.el.style.backgroundPosition = `${vp.panX}px ${vp.panY}px`;
+
+        if (paneIdx === state.activePane) {
+          document.getElementById('btn-zoom-fit').textContent = `${Math.round(vp.zoom * 100)}%`;
+          updateQuickActionBar();
+        }
+      }
+
+      function screenToWorld(paneIdx, clientX, clientY) {
+        const vp = viewports[paneIdx];
+        const rect = vp.el.getBoundingClientRect();
+        return {
+          x: (clientX - rect.left - vp.panX) / vp.zoom,
+          y: (clientY - rect.top - vp.panY) / vp.zoom
+        };
+      }
+
+      // ==================== 4. 渲染引擎 ====================
+      function getFontSizeClass(size) {
+        if (size === 'sm') return 'fs-sm';
+        if (size === 'lg') return 'fs-lg';
+        return 'fs-md';
+      }
+
+      function formatMentionText(text) {
+        const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return escaped.replace(/(@[\u4e00-\u9fa5A-Za-z0-9_]+)/g, '<span class="font-bold text-indigo-600">$1</span>');
+      }
+
+      function renderAll() {
+        const panes = state.isSplitMode ? [0, 1] : [0];
+        panes.forEach(p => {
+          renderZones(p);
+          renderElements(p);
+          renderArrows(p);
+          renderComments(p);
+          renderStrokes(p);
+        });
+        updateQuickActionBar();
+      }
+
+      function renderZones(paneIdx) {
+        const layer = viewports[paneIdx].zonesLayer;
+        if (layer.childElementCount === state.zones.length) return;
+        layer.innerHTML = '';
+        state.zones.forEach(z => {
+          const div = document.createElement('div');
+          div.className = 'zone-card';
+          div.style.left = `${z.x}px`;
+          div.style.top = `${z.y}px`;
+          div.style.width = `${z.width}px`;
+          div.style.height = `${z.height}px`;
+          div.style.backgroundColor = z.bgColor;
+          div.style.borderColor = z.borderColor;
+          div.innerHTML = `<div class="zone-header">${z.title}</div>`;
+          layer.appendChild(div);
+        });
+      }
+
+      function renderElements(paneIdx) {
+        const layer = viewports[paneIdx].elementsLayer;
+        layer.innerHTML = '';
+
+        state.elements.forEach(el => {
+          const div = document.createElement('div');
+          const typeClass = el.type === 'sticky' ? 'is-sticky' : el.type === 'circle' ? 'is-circle' : 'is-rect';
+          const isSelectedHere = state.selectedId === el.id && state.selectedPane === paneIdx;
+          const isSelectedOnPeer = state.isSplitMode && state.selectedId === el.id && state.selectedPane !== paneIdx;
+
+          let peerClass = '';
+          if (isSelectedOnPeer) {
+            peerClass = state.selectedPane === 0 ? 'peer-selected-indigo' : 'peer-selected-pink';
+          }
+
+          let collabClass = '';
+          if (state.botsEnabled) {
+            virtualUsers.forEach(u => {
+              if (u.highlightId === el.id) collabClass = u.highlightClass;
+            });
+          }
+
+          div.className = `board-el ${typeClass} ${isSelectedHere ? 'selected' : ''} ${peerClass} ${collabClass}`;
+          div.dataset.id = el.id;
+          div.style.left = `${el.x}px`;
+          div.style.top = `${el.y}px`;
+          div.style.width = `${el.w}px`;
+          div.style.height = `${el.h}px`;
+          div.style.backgroundColor = el.color;
+
+          div.innerHTML = `
+            <span class="selection-handle -top-1.5 -left-1.5"></span>
+            <span class="selection-handle -top-1.5 -right-1.5"></span>
+            <span class="selection-handle -bottom-1.5 -left-1.5"></span>
+            <span class="selection-handle -bottom-1.5 -right-1.5"></span>
+          `;
+
+          // 文本内容
+          const content = document.createElement('div');
+          const alignClass = el.type === 'sticky' ? 'is-sticky-text' : 'is-shape-text';
+          content.className = `el-content ${alignClass} ${getFontSizeClass(el.fontSize)}`;
+          content.textContent = el.text;
+          div.appendChild(content);
+
+          // 便签左下角作者署名
+          if (el.type === 'sticky' && el.author) {
+            const authorTag = document.createElement('div');
+            authorTag.className = 'absolute bottom-2 left-3.5 text-[11px] font-medium text-slate-600/75 pointer-events-none';
+            authorTag.textContent = `— ${el.author}`;
+            div.appendChild(authorTag);
+          }
+
+          // 表情回应胶囊（支持点击 +1 / -1 切换）
+          const reactionKeys = Object.keys(el.reactions || {}).filter(k => el.reactions[k] > 0);
+          if (reactionKeys.length > 0) {
+            const reactBar = document.createElement('div');
+            reactBar.className = 'absolute -bottom-3 right-2.5 flex items-center gap-1 z-10';
+            reactionKeys.forEach(emoji => {
+              const active = !!(el.userReacted && el.userReacted[emoji]);
+              const pill = document.createElement('button');
+              pill.className = `px-1.5 py-0.5 rounded-full border shadow-sm text-[11px] flex items-center gap-0.5 hover:scale-105 transition ${active ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-white border-slate-200/90 text-slate-600'}`;
+              pill.innerHTML = `<span>${emoji}</span><span class="font-semibold">${el.reactions[emoji]}</span>`;
+              pill.addEventListener('pointerdown', e => e.stopPropagation());
+              pill.addEventListener('click', e => {
+                e.stopPropagation();
+                el.userReacted = el.userReacted || {};
+                if (el.userReacted[emoji]) {
+                  el.userReacted[emoji] = false;
+                  el.reactions[emoji] = Math.max(0, el.reactions[emoji] - 1);
+                } else {
+                  el.userReacted[emoji] = true;
+                  el.reactions[emoji] = (el.reactions[emoji] || 0) + 1;
+                  spawnFloatingEmoji(el.x + el.w - 20, el.y, emoji);
+                }
+                saveHistory();
+                renderAll();
+              });
+              reactBar.appendChild(pill);
+            });
+            div.appendChild(reactBar);
+          }
+
+          div.addEventListener('pointerdown', e => handleElementPointerDown(e, paneIdx, el));
+          div.addEventListener('dblclick', e => {
+            e.stopPropagation();
+            enterInlineEdit(content, el);
+          });
+
+          layer.appendChild(div);
+
+          // 字号放大/文字变长后若超出便签，便签自动长高（只增不减），避免文字溢出
+          if (el.type === 'sticky') {
+            content.style.height = 'auto';
+            const need = content.offsetHeight;   // 文字 + 上下留白（含署名区）的自然高度
+            content.style.height = '';
+            if (need > el.h) {
+              el.h = need;
+              div.style.height = `${el.h}px`;
+            }
+          }
+        });
+      }
+
+      // 动态箭头连线 + 中点标签
+      function getEdgePoint(from, to) {
+        const cx1 = from.x + from.w / 2;
+        const cy1 = from.y + from.h / 2;
+        const cx2 = to.x + to.w / 2;
+        const cy2 = to.y + to.h / 2;
+        const dx = cx2 - cx1;
+        const dy = cy2 - cy1;
+        if (dx === 0 && dy === 0) return { x: cx1, y: cy1 };
+        if (from.type === 'circle') {
+          const r = from.w / 2 + 4;
+          const dist = Math.hypot(dx, dy);
+          return { x: cx1 + (dx / dist) * r, y: cy1 + (dy / dist) * r };
+        }
+        const hw = from.w / 2 + 4;
+        const hh = from.h / 2 + 4;
+        const scale = Math.min(hw / Math.abs(dx || 0.0001), hh / Math.abs(dy || 0.0001));
+        return { x: cx1 + dx * scale, y: cy1 + dy * scale };
+      }
+
+      function renderArrows(paneIdx) {
+        const svg = viewports[paneIdx].svg;
+        const defs = svg.querySelector('.svg-defs');
+        const group = svg.querySelector('.arrows-group');
+        const labelsLayer = viewports[paneIdx].labelsLayer;
+        defs.innerHTML = '';
+        group.innerHTML = '';
+        labelsLayer.innerHTML = '';
+        const headGroup = document.querySelector(`#svg-strokes-${paneIdx} .arrowheads-group`);
+        headGroup.innerHTML = '';
+
+        state.arrows.forEach(arr => {
+          const fromEl = state.elements.find(e => e.id === arr.fromId);
+          const toEl = state.elements.find(e => e.id === arr.toId);
+          if (!fromEl || !toEl) return;
+
+          const color = arr.color || '#64748B';
+          const markerId = `arrow-${paneIdx}-${arr.id}`;
+          const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+          marker.setAttribute('id', markerId);
+          marker.setAttribute('markerWidth', '10');
+          marker.setAttribute('markerHeight', '8');
+          marker.setAttribute('refX', '8');
+          marker.setAttribute('refY', '4');
+          marker.setAttribute('orient', 'auto');
+          marker.innerHTML = `<path d="M0,0.5 L9,4 L0,7.5 L2,4 Z" fill="${color}" />`;
+          defs.appendChild(marker);
+
+          const p1 = getEdgePoint(fromEl, toEl);
+          const p2 = getEdgePoint(toEl, fromEl);
+          const mx = (p1.x + p2.x) / 2;
+          const my = (p1.y + p2.y) / 2;
+          const dx = p2.x - p1.x;
+          const dy = p2.y - p1.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          // 轻微上弧曲线，避免压住中间卡片
+          const curveOffset = Math.min(68, dist * 0.14);
+          const nx = -dy / dist;
+          const ny = dx / dist;
+          const cx = mx + nx * curveOffset;
+          const cy = my + ny * curveOffset;
+
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', `M ${p1.x} ${p1.y} Q ${cx} ${cy} ${p2.x} ${p2.y}`);
+          path.setAttribute('fill', 'none');
+          path.setAttribute('stroke', color);
+          path.setAttribute('stroke-width', '2.5');
+          path.setAttribute('stroke-linecap', 'round');
+          if (arr.style === 'dashed') path.setAttribute('stroke-dasharray', '7 5');
+          group.appendChild(path);
+
+          // 箭头头部单独画在最上层：线不压便签文字，箭头又不会被便签削掉
+          const tx = p2.x - cx, ty = p2.y - cy, tl = Math.hypot(tx, ty) || 1;
+          const head = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          head.setAttribute('d', `M ${p2.x - (tx / tl) * 16} ${p2.y - (ty / tl) * 16} L ${p2.x} ${p2.y}`);
+          head.setAttribute('fill', 'none');
+          head.setAttribute('stroke', color);
+          head.setAttribute('stroke-width', '2.5');
+          head.setAttribute('stroke-linecap', 'round');
+          head.setAttribute('marker-end', `url(#${markerId})`);
+          headGroup.appendChild(head);
+
+          // 二次贝塞尔曲线中点坐标 (t = 0.5)
+          if (arr.label) {
+            const lx = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
+            const ly = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
+            const badge = document.createElement('div');
+            badge.className = 'connector-label';
+            badge.style.left = `${lx}px`;
+            badge.style.top = `${ly}px`;
+            badge.style.borderColor = color;
+            badge.style.color = '#1E293B';
+            badge.textContent = arr.label;
+            labelsLayer.appendChild(badge);
+          }
+        });
+      }
+
+      // 渲染可拖拽、可折叠的评论批注气泡
+      function renderComments(paneIdx) {
+        const layer = viewports[paneIdx].commentsLayer;
+        layer.innerHTML = '';
+
+        state.comments.forEach(c => {
+          const wrap = document.createElement('div');
+          wrap.className = 'comment-bubble';
+          wrap.dataset.cid = c.id;
+          wrap.style.left = `${c.x}px`;
+          wrap.style.top = `${c.y}px`;
+
+          if (c.collapsed) {
+            wrap.innerHTML = `
+              <div class="comment-pin hover:scale-110 transition" style="background:${c.avatarColor}" title="点击展开 ${c.author} 的批注">
+                ${c.avatarText || c.author.slice(0, 1)}
+              </div>
+            `;
+          } else {
+            wrap.innerHTML = `
+              <div class="comment-card">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="w-5 h-5 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0" style="background:${c.avatarColor}">${c.avatarText || c.author.slice(0, 1)}</span>
+                    <span class="text-[11px] font-semibold text-slate-700 truncate">${c.author}</span>
+                  </div>
+                  <button class="btn-collapse-comment w-5 h-5 rounded-md hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition shrink-0" title="收起气泡">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                  </button>
+                </div>
+                <div class="comment-text text-xs text-slate-700 leading-relaxed">${formatMentionText(c.text)}</div>
+              </div>
+            `;
+          }
+
+          // 拖拽与点击展开/收起
+          wrap.addEventListener('pointerdown', e => {
+            if (state.tool === 'hand' || state.spacePressed || e.button === 1) return;
+            e.stopPropagation();
+            state.activePane = paneIdx;
+
+            const isCollapseBtn = e.target.closest('.btn-collapse-comment');
+            if (isCollapseBtn) {
+              c.collapsed = true;
+              renderAll();
+              return;
+            }
+
+            const startWorld = screenToWorld(paneIdx, e.clientX, e.clientY);
+            const origX = c.x;
+            const origY = c.y;
+            let moved = false;
+
+            const onMove = ev => {
+              const curr = screenToWorld(paneIdx, ev.clientX, ev.clientY);
+              if (Math.hypot(curr.x - startWorld.x, curr.y - startWorld.y) > 3) moved = true;
+              c.x = origX + (curr.x - startWorld.x);
+              c.y = origY + (curr.y - startWorld.y);
+              const panes = state.isSplitMode ? [0, 1] : [0];
+              panes.forEach(p => {
+                const node = viewports[p].commentsLayer.querySelector(`[data-cid="${c.id}"]`);
+                if (node) {
+                  node.style.left = `${c.x}px`;
+                  node.style.top = `${c.y}px`;
+                }
+              });
+            };
+
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              if (moved) {
+                saveHistory();
+              } else if (c.collapsed) {
+                c.collapsed = false;
+                renderAll();
+              }
+            };
+
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+          });
+
+          layer.appendChild(wrap);
+        });
+      }
+
+      function renderStrokes(paneIdx) {
+        const group = document.querySelector(`#svg-strokes-${paneIdx} .strokes-group`);
+        group.innerHTML = '';
+        state.strokes.forEach(stroke => {
+          if (stroke.points.length < 2) return;
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          let d = `M ${stroke.points[0].x} ${stroke.points[0].y}`;
+          for (let i = 1; i < stroke.points.length; i++) {
+            const prev = stroke.points[i - 1];
+            const curr = stroke.points[i];
+            d += ` Q ${prev.x} ${prev.y} ${(prev.x + curr.x) / 2} ${(prev.y + curr.y) / 2}`;
+          }
+          path.setAttribute('d', d);
+          path.setAttribute('fill', 'none');
+          path.setAttribute('stroke', stroke.color);
+          path.setAttribute('stroke-width', stroke.width || 3.5);
+          path.setAttribute('stroke-linecap', 'round');
+          path.setAttribute('stroke-linejoin', 'round');
+          group.appendChild(path);
+        });
+      }
+
+      // ==================== 5. 选中态悬浮快捷条 ====================
+      const qaBar = document.getElementById('quick-action-bar');
+      const qaEmojiPicker = document.getElementById('qa-emoji-picker');
+
+      function updateQuickActionBar() {
+        if (!state.selectedId) {
+          qaBar.classList.add('hidden');
+          qaEmojiPicker.classList.add('hidden');
+          return;
+        }
+        const el = state.elements.find(e => e.id === state.selectedId);
+        if (!el) {
+          qaBar.classList.add('hidden');
+          return;
+        }
+        const vp = viewports[state.selectedPane];
+        const paneRect = vp.el.getBoundingClientRect();
+        const screenX = paneRect.left + vp.panX + (el.x + el.w / 2) * vp.zoom;
+        const screenY = paneRect.top + vp.panY + el.y * vp.zoom - 52;
+
+        qaBar.style.left = `${Math.max(196, Math.min(window.innerWidth - 196, screenX))}px`;
+        qaBar.style.top = `${Math.max(76, screenY)}px`;
+        qaBar.classList.remove('hidden');
+
+        qaBar.querySelectorAll('.qa-color').forEach(btn => {
+          const on = btn.dataset.color.toLowerCase() === String(el.color || '').toLowerCase();
+          ['ring-2', 'ring-offset-1', 'ring-indigo-500'].forEach(c => btn.classList.toggle(c, on));
+        });
+
+        qaBar.querySelectorAll('.qa-size').forEach(btn => {
+          const active = btn.dataset.size === el.fontSize;
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('text-indigo-600', active);
+          btn.classList.toggle('shadow-sm', active);
+        });
+      }
+
+      qaBar.querySelectorAll('.qa-color').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const el = state.elements.find(e => e.id === state.selectedId);
+          if (!el) return;
+          el.color = btn.dataset.color;
+          saveHistory();
+          renderAll();
+        });
+      });
+
+      qaBar.querySelectorAll('.qa-size').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const el = state.elements.find(e => e.id === state.selectedId);
+          if (!el) return;
+          el.fontSize = btn.dataset.size;
+          saveHistory();
+          renderAll();
+        });
+      });
+
+      document.getElementById('qa-emoji-btn').addEventListener('click', e => {
+        e.stopPropagation();
+        qaEmojiPicker.classList.toggle('hidden');
+      });
+
+      qaEmojiPicker.querySelectorAll('.emoji-pick').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const el = state.elements.find(item => item.id === state.selectedId);
+          if (!el) return;
+          const emoji = btn.dataset.emoji;
+          el.reactions = el.reactions || {};
+          el.userReacted = el.userReacted || {};
+          el.reactions[emoji] = (el.reactions[emoji] || 0) + 1;
+          el.userReacted[emoji] = true;
+          qaEmojiPicker.classList.add('hidden');
+          spawnFloatingEmoji(el.x + el.w / 2, el.y, emoji);
+          saveHistory();
+          renderAll();
+        });
+      });
+
+      document.getElementById('qa-duplicate').addEventListener('click', () => {
+        const el = state.elements.find(e => e.id === state.selectedId);
+        if (!el) return;
+        const copy = JSON.parse(JSON.stringify(el));
+        copy.id = uid('el');
+        copy.x += 26;
+        copy.y += 26;
+        state.elements.push(copy);
+        state.selectedId = copy.id;
+        saveHistory();
+        renderAll();
+      });
+
+      document.getElementById('qa-delete').addEventListener('click', deleteSelectedElement);
+
+      function deleteSelectedElement() {
+        if (!state.selectedId) return;
+        const id = state.selectedId;
+        state.elements = state.elements.filter(e => e.id !== id);
+        state.arrows = state.arrows.filter(a => a.fromId !== id && a.toId !== id);
+        state.selectedId = null;
+        saveHistory();
+        renderAll();
+      }
+
+      // ==================== 6. 画布与元素交互 ====================
+      function enterInlineEdit(contentDiv, el) {
+        contentDiv.setAttribute('contenteditable', 'true');
+        contentDiv.focus();
+        const range = document.createRange();
+        range.selectNodeContents(contentDiv);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+
+        const onInput = () => {
+          el.text = contentDiv.textContent;
+          if (state.isSplitMode) {
+            const otherPane = state.activePane === 0 ? 1 : 0;
+            const otherEl = viewports[otherPane].elementsLayer.querySelector(`[data-id="${el.id}"] .el-content`);
+            if (otherEl) otherEl.textContent = el.text;
+          }
+        };
+        const onBlur = () => {
+          contentDiv.removeAttribute('contenteditable');
+          contentDiv.removeEventListener('input', onInput);
+          contentDiv.removeEventListener('blur', onBlur);
+          saveHistory();
+          renderAll();
+        };
+        contentDiv.addEventListener('input', onInput);
+        contentDiv.addEventListener('blur', onBlur);
+      }
+
+      function handleElementPointerDown(e, paneIdx, el) {
+        if (state.tool === 'hand' || state.spacePressed || e.button === 1) return;
+        if (e.target.getAttribute('contenteditable') === 'true') return;
+
+        e.stopPropagation();
+        state.activePane = paneIdx;
+
+        if (state.tool === 'arrow') {
+          if (!state.arrowStartId) {
+            state.arrowStartId = el.id;
+            state.selectedId = el.id;
+            state.selectedPane = paneIdx;
+            showToast('已选定起点，请点击另一张便签或图形完成连线');
+            renderAll();
+          } else if (state.arrowStartId !== el.id) {
+            state.arrows.push({ id: uid('conn'), fromId: state.arrowStartId, toId: el.id, color: '#5B5CE6', style: 'solid', label: '' });
+            state.arrowStartId = null;
+            state.selectedId = el.id;
+            state.selectedPane = paneIdx;
+            setTool('select');
+            saveHistory();
+            renderAll();
+            showToast('已建立动态连线，拖动便签试试！');
+          }
+          return;
+        }
+
+        if (state.tool !== 'select') return;
+
+        state.selectedId = el.id;
+        state.selectedPane = paneIdx;
+        renderAll();
+
+        const startWorld = screenToWorld(paneIdx, e.clientX, e.clientY);
+        const origX = el.x;
+        const origY = el.y;
+        let moved = false;
+
+        const onMove = ev => {
+          const curr = screenToWorld(paneIdx, ev.clientX, ev.clientY);
+          el.x = origX + (curr.x - startWorld.x);
+          el.y = origY + (curr.y - startWorld.y);
+          moved = true;
+
+          const panes = state.isSplitMode ? [0, 1] : [0];
+          panes.forEach(p => {
+            const node = viewports[p].elementsLayer.querySelector(`[data-id="${el.id}"]`);
+            if (node) {
+              node.style.left = `${el.x}px`;
+              node.style.top = `${el.y}px`;
+            }
+            renderArrows(p);
+          });
+          updateQuickActionBar();
+        };
+
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          if (moved) saveHistory();
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      }
+
+      viewports.forEach((vp, paneIdx) => {
+        vp.el.addEventListener('wheel', e => {
+          e.preventDefault();
+          state.activePane = paneIdx;
+          const rect = vp.el.getBoundingClientRect();
+          const mouseX = e.clientX - rect.left;
+          const mouseY = e.clientY - rect.top;
+          const factor = e.deltaY < 0 ? 1.09 : 0.92;
+          const newZoom = Math.min(2.5, Math.max(0.28, vp.zoom * factor));
+          vp.panX = mouseX - (mouseX - vp.panX) * (newZoom / vp.zoom);
+          vp.panY = mouseY - (mouseY - vp.panY) * (newZoom / vp.zoom);
+          vp.zoom = newZoom;
+          applyViewportTransform(paneIdx);
+        }, { passive: false });
+
+        vp.el.addEventListener('pointermove', e => {
+          if (!state.isSplitMode) return;
+          const pos = screenToWorld(paneIdx, e.clientX, e.clientY);
+          peerCursors[paneIdx].visible = true;
+          peerCursors[paneIdx].x = pos.x;
+          peerCursors[paneIdx].y = pos.y;
+        });
+
+        vp.el.addEventListener('pointerleave', () => {
+          peerCursors[paneIdx].visible = false;
+        });
+
+        vp.el.addEventListener('pointerdown', e => {
+          state.activePane = paneIdx;
+          closeAllPopovers();
+
+          // 添加评论气泡模式
+          if (state.tool === 'comment' && e.button === 0 && !state.spacePressed) {
+            const pos = screenToWorld(paneIdx, e.clientX, e.clientY);
+            state.comments.push({
+              id: uid('comment'),
+              author: paneIdx === 0 ? '你 · 房主' : '路过的橘猫',
+              avatarText: paneIdx === 0 ? '你' : '橘',
+              avatarColor: paneIdx === 0 ? '#5B5CE6' : '#EC4899',
+              x: pos.x,
+              y: pos.y,
+              text: '@所有人 这里我觉得可以再聊聊！',
+              collapsed: false
+            });
+            setTool('select');
+            saveHistory();
+            renderAll();
+            showToast('已放置新的批注气泡，支持拖拽移动');
+            return;
+          }
+
+          // 自由画笔模式
+          if (state.tool === 'pen' && e.button === 0 && !state.spacePressed) {
+            const startPos = screenToWorld(paneIdx, e.clientX, e.clientY);
+            const newStroke = { id: uid('str'), color: state.penColor, width: 3.5, points: [startPos] };
+            state.strokes.push(newStroke);
+
+            const onDraw = ev => {
+              newStroke.points.push(screenToWorld(paneIdx, ev.clientX, ev.clientY));
+              const panes = state.isSplitMode ? [0, 1] : [0];
+              panes.forEach(p => renderStrokes(p));
+            };
+            const onEndDraw = () => {
+              window.removeEventListener('pointermove', onDraw);
+              window.removeEventListener('pointerup', onEndDraw);
+              saveHistory();
+            };
+            window.addEventListener('pointermove', onDraw);
+            window.addEventListener('pointerup', onEndDraw);
+            return;
+          }
+
+          // 拖动画布
+          if (state.tool === 'hand' || state.spacePressed || e.button === 1) {
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const origPanX = vp.panX;
+            const origPanY = vp.panY;
+            const onPan = ev => {
+              vp.panX = origPanX + (ev.clientX - startX);
+              vp.panY = origPanY + (ev.clientY - startY);
+              applyViewportTransform(paneIdx);
+            };
+            const onEndPan = () => {
+              window.removeEventListener('pointermove', onPan);
+              window.removeEventListener('pointerup', onEndPan);
+            };
+            window.addEventListener('pointermove', onPan);
+            window.addEventListener('pointerup', onEndPan);
+            return;
+          }
+
+          if (state.selectedId) {
+            state.selectedId = null;
+            renderAll();
+          }
+          state.arrowStartId = null;
+        });
+      });
+
+      // ==================== 7. 底部工具栏 ====================
+      function closeAllPopovers() {
+        ['popover-sticky', 'popover-shape', 'popover-pen', 'popover-shortcuts', 'qa-emoji-picker'].forEach(id => {
+          document.getElementById(id).classList.add('hidden');
+        });
+      }
+
+      function setTool(toolName) {
+        state.tool = toolName;
+        state.arrowStartId = null;
+        document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.tool === toolName);
+        });
+        viewports.forEach(vp => {
+          vp.el.classList.remove('cursor-hand', 'cursor-crosshair');
+          if (toolName === 'hand') vp.el.classList.add('cursor-hand');
+          if (toolName === 'arrow' || toolName === 'pen' || toolName === 'comment') vp.el.classList.add('cursor-crosshair');
+        });
+      }
+
+      document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          const tool = btn.dataset.tool;
+          if (tool === 'sticky' || tool === 'shape' || tool === 'pen') {
+            if (tool === 'pen') setTool('pen');
+            const pop = document.getElementById(`popover-${tool}`);
+            const isHidden = pop.classList.contains('hidden');
+            closeAllPopovers();
+            if (isHidden) pop.classList.remove('hidden');
+          } else {
+            closeAllPopovers();
+            setTool(tool);
+            if (tool === 'arrow') showToast('依次点击两张便签或图形，即可创建动态连线');
+            if (tool === 'comment') showToast('点击画布任意位置，放置新的吐槽批注气泡');
+          }
+        });
+      });
+
+      function spawnSticky(color) {
+        const vp = viewports[state.activePane];
+        const rect = vp.el.getBoundingClientRect();
+        const center = screenToWorld(state.activePane, rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const jitter = (Math.random() - 0.5) * 60;
+        const newNote = {
+          id: uid('note'),
+          type: 'sticky',
+          author: state.activePane === 0 ? '你' : '路过的橘猫',
+          color,
+          x: center.x - 92 + jitter,
+          y: center.y - 97 + jitter,
+          w: 185,
+          h: 195,
+          fontSize: 'md',
+          text: '双击写下你的新点子...',
+          reactions: {},
+          userReacted: {}
+        };
+        state.elements.push(newNote);
+        state.selectedId = newNote.id;
+        state.selectedPane = state.activePane;
+        closeAllPopovers();
+        setTool('select');
+        saveHistory();
+        renderAll();
+      }
+
+      document.querySelectorAll('.spawn-sticky').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          spawnSticky(btn.dataset.color);
+        });
+      });
+
+      function spawnShape(shape) {
+        const vp = viewports[state.activePane];
+        const rect = vp.el.getBoundingClientRect();
+        const center = screenToWorld(state.activePane, rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const jitter = (Math.random() - 0.5) * 60;
+        const newShape = {
+          id: uid('shape'),
+          type: shape,
+          color: shape === 'circle' ? '#FBCFE8' : '#E0E7FF',
+          x: center.x - 75 + jitter,
+          y: center.y - 50 + jitter,
+          w: shape === 'circle' ? 128 : 164,
+          h: shape === 'circle' ? 128 : 88,
+          fontSize: 'md',
+          text: shape === 'circle' ? '关键节点' : '流程模块',
+          reactions: {},
+          userReacted: {}
+        };
+        state.elements.push(newShape);
+        state.selectedId = newShape.id;
+        state.selectedPane = state.activePane;
+        closeAllPopovers();
+        setTool('select');
+        saveHistory();
+        renderAll();
+      }
+
+      document.querySelectorAll('.spawn-shape').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          spawnShape(btn.dataset.shape);
+        });
+      });
+
+      document.querySelectorAll('.pen-color').forEach(btn => {
+        btn.addEventListener('click', e => {
+          e.stopPropagation();
+          state.penColor = btn.dataset.color;
+          document.querySelectorAll('.pen-color').forEach(b => b.classList.remove('ring-2', 'ring-offset-1', 'ring-indigo-500'));
+          btn.classList.add('ring-2', 'ring-offset-1', 'ring-indigo-500');
+          closeAllPopovers();
+        });
+      });
+
+      document.getElementById('btn-undo').addEventListener('click', undo);
+      document.getElementById('btn-redo').addEventListener('click', redo);
+
+      // ==================== 8. 顶部栏与右下角控制 ====================
+      document.getElementById('btn-back').addEventListener('click', () => showToast('返回入口页'));
+
+      const titleEl = document.getElementById('board-title');
+      document.getElementById('board-title-wrap').addEventListener('dblclick', () => {
+        titleEl.setAttribute('contenteditable', 'true');
+        titleEl.focus();
+        const range = document.createRange();
+        range.selectNodeContents(titleEl);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      });
+      titleEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); titleEl.blur(); } });
+      titleEl.addEventListener('blur', () => {
+        titleEl.removeAttribute('contenteditable');
+        if (!titleEl.textContent.trim()) titleEl.textContent = '☕「半糖不上班」咖啡馆开业倒计时 30 天';
+      });
+
+      // 一键双屏演示
+      document.getElementById('btn-split-mode').addEventListener('click', () => {
+        state.isSplitMode = !state.isSplitMode;
+        document.getElementById('pane-1').classList.toggle('hidden', !state.isSplitMode);
+        document.getElementById('split-divider').classList.toggle('hidden', !state.isSplitMode);
+        document.getElementById('badge-pane-0').classList.toggle('hidden', !state.isSplitMode);
+        document.getElementById('split-btn-label').textContent = state.isSplitMode ? '退出双屏演示' : '一键双屏演示';
+        if (state.isSplitMode) {
+          showToast('已开启双屏实时同步！在任意一侧移动鼠标、拖便签或点赞试试');
+        } else {
+          state.activePane = 0;
+        }
+        requestAnimationFrame(() => {
+          fitViewportToBoard(0);
+          if (state.isSplitMode) fitViewportToBoard(1);
+          renderAll();
+        });
+      });
+
+      // 邀请协作（兼容 iFrame 复制）
+      document.getElementById('btn-invite').addEventListener('click', () => {
+        const shareUrl = `${window.location.origin}${window.location.pathname}?room=half-day-cafe`;
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (err) {}
+        document.body.removeChild(ta);
+        showToast('已复制协作链接，发给队友即可免登录加入画布');
+      });
+
+      function adjustZoom(delta) {
+        const vp = viewports[state.activePane];
+        const rect = vp.el.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        const newZoom = Math.min(2.5, Math.max(0.28, vp.zoom + delta));
+        vp.panX = cx - (cx - vp.panX) * (newZoom / vp.zoom);
+        vp.panY = cy - (cy - vp.panY) * (newZoom / vp.zoom);
+        vp.zoom = newZoom;
+        applyViewportTransform(state.activePane);
+      }
+
+      document.getElementById('btn-zoom-in').addEventListener('click', () => adjustZoom(0.15));
+      document.getElementById('btn-zoom-out').addEventListener('click', () => adjustZoom(-0.15));
+      document.getElementById('btn-zoom-fit').addEventListener('click', () => fitViewportToBoard(state.activePane));
+
+      // 切换模拟协作者
+      document.getElementById('btn-toggle-bots').addEventListener('click', () => {
+        state.botsEnabled = !state.botsEnabled;
+        const btn = document.getElementById('btn-toggle-bots');
+        btn.classList.toggle('text-indigo-600', state.botsEnabled);
+        btn.classList.toggle('bg-indigo-50/90', state.botsEnabled);
+        btn.classList.toggle('text-slate-400', !state.botsEnabled);
+        if (!state.botsEnabled) {
+          viewports.forEach(vp => {
+            vp.cursorsLayer.querySelectorAll('[data-cursor^="bot-"]').forEach(n => n.remove());
+            vp.elementsLayer.querySelectorAll('.collab-highlight-pink, .collab-highlight-orange').forEach(n => n.classList.remove('collab-highlight-pink', 'collab-highlight-orange'));
+          });
+          showToast('已暂时隐藏模拟队友，享受安静画布');
+        } else {
+          showToast('已唤醒小满和阿杰，继续一起头脑风暴！');
+        }
+      });
+
+      document.getElementById('btn-shortcuts').addEventListener('click', e => {
+        e.stopPropagation();
+        const pop = document.getElementById('popover-shortcuts');
+        const isHidden = pop.classList.contains('hidden');
+        closeAllPopovers();
+        if (isHidden) pop.classList.remove('hidden');
+      });
+
+      window.addEventListener('keydown', e => {
+        if (document.activeElement && document.activeElement.getAttribute('contenteditable') === 'true') return;
+        if (e.code === 'Space' && !state.spacePressed) {
+          state.spacePressed = true;
+          viewports.forEach(vp => vp.el.classList.add('cursor-hand'));
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+        if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelectedElement(); return; }
+        const k = e.key.toLowerCase();
+        if (k === 'v') setTool('select');
+        if (k === 'h') setTool('hand');
+        if (k === 'n') spawnSticky('#FEF08A');
+        if (k === 'r') spawnShape('rect');
+        if (k === 'o') spawnShape('circle');
+        if (k === 'l') setTool('arrow');
+        if (k === 'p') setTool('pen');
+        if (k === 'c') setTool('comment');
+      });
+
+      window.addEventListener('keyup', e => {
+        if (e.code === 'Space') {
+          state.spacePressed = false;
+          if (state.tool !== 'hand') viewports.forEach(vp => vp.el.classList.remove('cursor-hand'));
+        }
+      });
+
+      // ==================== 9. 虚拟队友与双屏镜像光标动画 ====================
+      function spawnFloatingEmoji(worldX, worldY, emoji) {
+        const panes = state.isSplitMode ? [0, 1] : [0];
+        panes.forEach(p => {
+          const el = document.createElement('div');
+          el.className = 'floating-emoji';
+          el.textContent = emoji;
+          el.style.left = `${worldX}px`;
+          el.style.top = `${worldY}px`;
+          viewports[p].cursorsLayer.appendChild(el);
+          setTimeout(() => el.remove(), 1350);
+        });
+      }
+
+      function createCursorHTML(name, color, status = '') {
+        return `
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="${color}" stroke="#FFFFFF" stroke-width="1.8" class="drop-shadow-md">
+            <path d="M4 3l16 8.5-7 2-3.5 6.5L4 3z"/>
+          </svg>
+          <div class="ml-3 -mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold text-white shadow-sm whitespace-nowrap flex items-center gap-1.5" style="background:${color}">
+            <span>${name}</span>
+            ${status ? `<span class="opacity-95 font-normal text-[10px]">· ${status}</span>` : ''}
+          </div>
+        `;
+      }
+
+      function animateCursors() {
+        const now = Date.now();
+        const activePanes = state.isSplitMode ? [0, 1] : [0];
+
+        if (state.botsEnabled) {
+          virtualUsers.forEach(u => {
+            u.x += (u.targetX - u.x) * 0.032;
+            u.y += (u.targetY - u.y) * 0.032;
+
+            if (now > u.nextActionTime) {
+              const targetId = u.focusNotes[Math.floor(Math.random() * u.focusNotes.length)];
+              const targetEl = state.elements.find(e => e.id === targetId) || state.elements[0];
+              if (targetEl) {
+                u.targetX = targetEl.x + targetEl.w * (0.12 + Math.random() * 0.3);
+                u.targetY = targetEl.y + targetEl.h * (0.9 + Math.random() * 0.08);
+                u.highlightId = targetEl.id;
+                u.status = u.messages[Math.floor(Math.random() * u.messages.length)];
+
+                if (Math.random() > 0.72) {
+                  spawnFloatingEmoji(targetEl.x + targetEl.w - 20, targetEl.y, u.id === 'bot-1' ? '🔥' : '💸');
+                }
+
+                activePanes.forEach(p => {
+                  viewports[p].elementsLayer.querySelectorAll(`.${u.highlightClass}`).forEach(n => n.classList.remove(u.highlightClass));
+                  const node = viewports[p].elementsLayer.querySelector(`[data-id="${u.highlightId}"]`);
+                  if (node) node.classList.add(u.highlightClass);
+                });
+              }
+              u.nextActionTime = now + 2800 + Math.random() * 2400;
+            }
+          });
+        }
+
+        activePanes.forEach(paneIdx => {
+          const layer = viewports[paneIdx].cursorsLayer;
+
+          if (state.botsEnabled) {
+            virtualUsers.forEach(u => {
+              let node = layer.querySelector(`[data-cursor="${u.id}"]`);
+              if (!node) {
+                node = document.createElement('div');
+                node.className = 'remote-cursor';
+                node.dataset.cursor = u.id;
+                layer.appendChild(node);
+              }
+              if (node.dataset.status !== u.status) {
+                node.innerHTML = createCursorHTML(u.name, u.color, u.status);
+                node.dataset.status = u.status;
+              }
+              node.style.transform = `translate(${u.x}px, ${u.y}px)`;
+            });
+          }
+
+          // 双屏镜像真人光标
+          const otherPane = paneIdx === 0 ? 1 : 0;
+          const peer = peerCursors[otherPane];
+          let peerNode = layer.querySelector('[data-cursor="peer"]');
+          if (state.isSplitMode && peer.visible) {
+            if (!peerNode) {
+              peerNode = document.createElement('div');
+              peerNode.className = 'remote-cursor';
+              peerNode.dataset.cursor = 'peer';
+              peerNode.innerHTML = createCursorHTML(peer.name, peer.color);
+              layer.appendChild(peerNode);
+            }
+            peerNode.style.display = 'block';
+            peerNode.style.transform = `translate(${peer.x}px, ${peer.y}px)`;
+          } else if (peerNode) {
+            peerNode.style.display = 'none';
+          }
+        });
+
+        requestAnimationFrame(animateCursors);
+      }
+
+      // ==================== 10. 启动初始化 ====================
+      window.addEventListener('resize', () => {
+        fitViewportToBoard(0);
+        if (state.isSplitMode) fitViewportToBoard(1);
+      });
+
+      window.onload = function () {
+        saveHistory();
+        fitViewportToBoard(0);
+        renderAll();
+        animateCursors();
+      };
+    })();
+  </script>
+</body>
+</html>
