@@ -8,9 +8,9 @@
 
 ## 1. 里程碑总览与执行顺序
 
-遵循 [SPEC.md](./SPEC.md) §7.2 的垂直切片顺序，按 **M1 → M2（P0 → P1）→ M3** 推进，高风险并发、IME、撤销、持久化与分片机制全部前置到 M1 验证。
+默认按 [SPEC.md](./SPEC.md) §7.2 的 **M1 → M2-P0 → M2-P1 → M3** 推进。若维护者决定后移 P1，可在 P0 后安排 M3-01 至 M3-05。M3-06 的完整验收仍需画笔、批注和表情就绪。
 
-| 里程碑 | 优先级 | 任务卡 | 核心目标 | 覆盖 AC | 涉及审批门禁卡 |
+| 里程碑 | 优先级 | 任务卡 | 核心目标 | 覆盖 AC | 依赖与部署配置变更 |
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | **M1** | 必做 | `M1-01` – `M1-09` | 依赖/护栏衔接、共享契约、SQLite 双表落盘、WS 分片/ACK、双层 Undo、中文 IME、便签+极简连线、Playwright+容器高风险闭环 | AC-1（基础）、AC-7、AC-8、AC-9（基础）、AC-10（CSP/分片/规范化） | `M1-01` |
 | **M2-P0** | 必做 | `M2-01` – `M2-05` | 在线感知与插值光标、背景分区与 7 层 Z-Order、基础图形、完整连线（反向错开/重边去重/原子删）、框选与 `Ctrl/Cmd+D` | AC-2、AC-3、AC-4（便签/图形）、AC-5（连线）、AC-6 | — |
@@ -19,7 +19,7 @@
 
 ### 阶段 4 统一执行约束（适用于全部任务卡）
 1. **单卡单审阅闭环**：每张任务卡控制在单次人工可审阅范围内，独立分支或独立小粒度 Commit 落地。
-2. **短计划门禁**：改动超过 3 个文件，或触及公共接口、数据模型、安全配置、`package.json`、`eslint.config.mjs`、`tsconfig`、`deploy/`、`CODEOWNERS` 保护路径时，先输出短计划经维护者确认再改代码。
+2. **短计划与审阅**：按 [AI_DEV_SOP.md](./AI_DEV_SOP.md) 的阶段 4 约定对齐短计划。新增依赖或调整协议、持久化、来源信任、日志策略时，先与维护者确认。各卡按实际差异匹配 [CODEOWNERS](../.github/CODEOWNERS)，包括各包的 `*.test.*` 和 `tests/` 下的用例。
 3. **测试先行与分层验证**：每张卡先按 DoD 与对应 AC 写测试，再做最小范围实现；按 `pnpm typecheck` → `pnpm lint` → `pnpm test` → `pnpm build` → 端到端/容器实测顺序验证，汇报时明确区分「仅过静态检查/单测」与「已在目标浏览器/容器实测」。
 4. **规格冲突回流**：实现中如发现 [SPEC.md](./SPEC.md) 或 [ARCHITECTURE.md](./ARCHITECTURE.md) 矛盾或遗漏，立即暂停编码，先更新文档与本任务清单，再继续实现。
 5. **基线回归不破坏**：服务端或静态资源托管改动后，保持 `pnpm check:code` 全绿；涉及容器路由、持久化或反代行为的任务卡须额外通过 `pnpm smoke`。
@@ -28,13 +28,13 @@
 
 ## 2. 里程碑 M1：核心同步、房间生命周期与高风险闭环
 
-### M1-01：引入已审批依赖并补齐前端测试与 CSP/XSS 护栏
-- **目标**：将 [ARCHITECTURE.md](./ARCHITECTURE.md) §1.2 已审批但阶段 2 尚未安装的运行与测试依赖写入各子包，补齐前端构建配置（React 插件 + Tailwind v4）、Vitest 浏览器环境、Playwright E2E 脚手架以及前端防 XSS/CSP 违规 Lint 规则。
+### M1-01：确认新增依赖并补齐前端测试与 CSP/XSS 护栏
+- **目标**：按 [ARCHITECTURE.md](./ARCHITECTURE.md) §1.2 的选型补齐前端构建、Vitest 组件测试、Playwright E2E 入口和前端 Lint 规则。
 - **前置依赖**：阶段 2 基线（`a4c8f50`）。
-- **审批门禁**：**需维护者确认**（改动受 `CODEOWNERS` 与 CI guardrail 监控的 `package.json`、`eslint.config.mjs`、`tsconfig`、`vitest.config.ts`）。
+- **审批门禁**：实施前提交新增直接依赖的包名、版本、来源、许可证及所属工作区，请维护者确认。下列配套包是候选项，包括架构清单未逐包列出的 `jsdom`、`eslint-plugin-react-hooks`、Vite 插件和类型包。批准的清单外依赖先回写 §1.2，再修改包清单与锁文件。
 - **预计改动范围**：
-  - `package.json`（根 `devDependencies`：`@playwright/test`、`eslint-plugin-react-hooks`；按需补 `test:e2e` 脚本）
-  - `packages/shared/package.json`（`dependencies`：`yjs`、`y-protocols`、`lib0`；新增 `tsconfig.build.json` 排除 `*.test.ts`）
+  - `package.json`（根 `devDependencies`：`@playwright/test`、`eslint-plugin-react-hooks`，提供 `test:e2e` 入口）
+  - `packages/shared/package.json`（`dependencies`：`yjs`、`y-protocols`、`lib0`，构建脚本使用新增的 `tsconfig.build.json` 排除 `*.test.ts`，类型检查仍覆盖测试）
   - `apps/server/package.json`（`dependencies`：`yjs`、`y-protocols`、`lib0`、`ws`；`devDependencies`：`@types/ws`）
   - `apps/web/package.json`（`dependencies`：`@tietie/shared`、`yjs`、`y-protocols`、`lib0`、`zustand`；`devDependencies`：`@vitejs/plugin-react`、`tailwindcss`、`@tailwindcss/vite`、`@testing-library/react`、`@testing-library/jest-dom`、`jsdom`；补 `dev` 脚本）
   - `apps/web/vite.config.ts`、`apps/web/tsconfig.json`（补 `DOM.Iterable`）
@@ -42,7 +42,7 @@
   - `vitest.config.ts`（区分 Node 服务端与 jsdom 前端组件测试环境）、`playwright.config.ts`
   - `pnpm-lock.yaml`
 - **验收标准（DoD）**：
-  1. 新增包全部来自 [ARCHITECTURE.md](./ARCHITECTURE.md) §1.2 已审批清单，无清单外未审批包。
+  1. 核对各工作区新增的直接依赖与维护者确认的清单，使用 `pnpm install --frozen-lockfile` 验证锁文件。
   2. `pnpm check:code`（格式、类型、Lint、单测、构建、密钥扫描、`pnpm audit`）全绿。
   3. 故意编写含 `innerHTML` 或 `setAttribute("style", ...)` 的临时片段验证被 ESLint 拦截后清理。
   4. `pnpm smoke` 通过，确认容器构建与 `pnpm deploy --prod` 产物正常。
@@ -60,7 +60,7 @@
   - `packages/shared/src/normalize.ts`（5 类对象与 `reactions` 的读时规范化纯函数：枚举回退、坐标/尺寸夹逼、圆形正圆约束、点集非有限过滤与 1000 点截断、非法连线端点过滤、正文硬限幅）
   - `packages/shared/src/index.ts` 及对应同目录 `*.test.ts`
 - **验收标准（DoD）**：
-  1. 单元测试覆盖 AC-10 全部读时规范化边界：非法色值/字号/线型回退默认值、`NaN`/`Infinity`/超大坐标夹逼、`> 1000` 画笔点截断、指向分区/不存在节点的连线标记悬挂、控制字符与 `U+202E` 剥离、Emoji/代理对码点截断不产生孤立代理项。
+  1. 按架构 §3.2 验证规范化。非法枚举回退，非有限坐标回退到 0，有限越界坐标夹逼到边界。画笔保留前 1000 对有效点，指向分区或缺失端点的连线标记悬挂。验证昵称和白板标题剥离控制字符与 `U+202E`，按码点截断时保留完整代理对。
   2. 单元测试覆盖二进制协议帧 `0x01`–`0x05` 往返编解码、超过 `60,000` B 分片切片与重组、500 个 UUID 选中集编码后 `≤ 16 KiB`、`roomId` 格式正则 `^[A-Za-z0-9_-]{16,64}$`。
   3. 单元测试覆盖同向重边去重（「有标签优先 + ID 字典序」）、扁平 `reactions` 并发首投合并与孤儿键过滤。
   4. `pnpm check:code` 全绿。
@@ -98,9 +98,9 @@
   - `apps/server/src/app.ts`（装配 `RoomManager` 与路由，停机先停新连接并刷盘再关闭 SQLite）
   - 对应 `*.test.ts`
 - **验收标准（DoD）**：
-  1. 集成测试验证 `POST /api/rooms` 返回 `201` 与 22 位 base64url `roomId`；`GET /api/rooms/:roomId` 返回完整元数据且不修改 `last_active_at`。
+  1. 集成测试验证 `POST /api/rooms` 返回 `201` 与 22 位 base64url `roomId`。用注入时钟覆盖 GET 查询的三种情况：有效房返回元数据且 `last_active_at` 不变，已超 TTL 且零连接的房间在巡检前也返回 `404`，有存活连接的房间仍返回 `200`。
   2. 集成测试验证 `GET /api/rooms/nonexistent-id` 与不存在的合法格式 ID 均返回 `404 ROOM_NOT_FOUND` 且数据库行数保持不变；日志仅含 10 位 `roomHash`，不含明文 `roomId`。
-  3. 单测验证每批临时 `Y.Doc` 校验：向普通房注入缺失依赖的构造更新（触发 `pendingStructs`）时拒绝并返回错误码，且原 `room.doc` 快照字节与拒写前完全一致。
+  3. 分别覆盖 `pendingStructs` 与 `pendingDs` 非空的写批次。两种情况下均返回协议错误，原 `room.doc` 编码字节和待落盘队列保持拒写前的值。
   4. 单测验证优雅停机 `shutdown()` 在 5 s 内完成脏队列合批落盘并刷新 `object_count`/`storage_bytes`；`pnpm check:code` 与 `pnpm smoke` 通过。
 
 ---
@@ -116,8 +116,8 @@
 - **验收标准（DoD）**：
   1. 集成测试验证非法 `Origin` 在 HTTP 升级前被拒 `403`；未知/非法格式 `roomId` 升级后立即收到 `4404 ROOM_NOT_FOUND` 且不产生房间记录；停机时在线连接收到 `1001 SERVER_SHUTDOWN`。
   2. 集成测试验证超过 `64 KB` 未分片单帧触发 `1009 PAYLOAD_TOO_LARGE`；分片传输 `> 128 KB` 首次全量快照与离线增量双向重组收敛；分片乱序、超 `72` 片、双流并发或 10 s 超时均以 `1008` 断开。
-  3. 集成测试验证 `clientSeq ≥ 1` 写批次在 `RoomManager` 接受后返回匹配 `ackedSeq` 的 `0x05 SYNC_ACK`；同房另一客户端收到广播更新；Awareness 篡改他人 `clientID` 帧被丢弃。
-  4. 集成测试验证异常静默连接在 12 s 截止后被终止并广播移除，正常关闭连接立即清理；`pnpm check:code` 全绿。
+  3. 普通写批次应用到 `room.doc` 并进入待落盘队列后，发送方收到匹配的 `SYNC_ACK`，同房观察端收到更新。拒绝的批次没有 ACK 或更新广播。验证连接只能更新或移除自己的 Awareness 状态。
+  4. 验证首次成功建连时写入 `has_connected = 1`，建连、合法写入及最后一个连接断开时刷新 `last_active_at`。异常静默连接在 12 s 截止后终止并广播移除，正常关闭立即清理。`pnpm check:code` 全绿。
 
 ---
 
@@ -138,6 +138,7 @@
 ### M1-07：实现前端双层个人隔离 `UndoController` 与中文 IME 协同文本编辑器
 - **目标**：按 [ARCHITECTURE.md](./ARCHITECTURE.md) §5.1–§5.2 实现前端两大高风险并发子系统：基于纯公开 Yjs API 的个人双层撤销控制器，以及基于 `Y.RelativePosition` 锚定的中文 IME 纯文本编辑器。
 - **前置依赖**：`M1-02`。
+- **审阅顺序**：先用独立提交交付撤销控制器和 AC-7 单测，再接入文本编辑器并运行 AC-8。两步都通过后，M1-08 接入画布。
 - **预计改动范围**：
   - `apps/web/src/sync/undo-controller.ts`（`CANVAS_SCOPE` 排除 `yReactions`、单次画布操作独立 `canvasUM` + 唯一 `canvas-op-${seq}` + 提交后 `removeTrackedOrigin`、编辑会话独立 `sessionUM` + 唯一 `text-sess-${seq}` + 净零改动判定、最多 100 步 `historyUndo`/`historyRedo`、丢弃/淘汰仅调 `um.destroy()` 不跨实例 `um.clear()`、目标远程删除强制丢弃与静默跳过）
   - `apps/web/src/canvas/PlainCollaborativeTextEditor.tsx`（`contenteditable` 纯文本绑定、`paste` 强制纯文本清洗、`beforeinput` 阻断富文本命令、`compositionstart` 按选区方向创建 `RelativePosition`、组合期冻结 DOM 回写且不截断字符上限、`compositionend` 兼容 Safari 延迟提交与取消组合保护、码点软上限仅截断本次溢出尾部并提示、非组合态最小公共前后缀 Diff 与选区保持、编辑态内 `Ctrl/Cmd+Z/Y` 路由至当前 `sessionUM` 且禁用画布快捷键）
@@ -162,12 +163,14 @@
   - `apps/web/src/canvas/layers/ElementsLayer.tsx`（便签 `React.memo` 组件：拖拽 DOM ref 预览 + `pointerup` 单次提交、`min-height` 自动长高不写回 Yjs、4 角点缩放、双击编辑、左下角作者署名）
   - `apps/web/src/canvas/layers/ArrowsLayer.tsx`（M1 极简双便签连线绘制、端点实时吸附与节点删除级联单步 Undo）
   - `apps/web/src/components/TopBar.tsx`、`BottomToolbar.tsx`、`StatusBanner.tsx`、`Toast.tsx`（极简 M1 版：标题编辑、连接态指示、工具切换与撤销/重做、离线横幅）
+  - `apps/web/src/components/QuickActionBar.tsx`（先提供便签换色入口，供 M1-09 从界面验证交错撤销）
   - `apps/web/src/pages/RoomPage.tsx`、`NotFoundPage.tsx`（基础版）、`HomePage.tsx`（M1 最小建房入口）与 `apps/web/src/App.tsx`、`main.tsx`
 - **验收标准（DoD）**：
   1. 生产构建（`pnpm build`）输出静态外链 CSS，浏览器在严格 CSP（`style-src 'self'; style-src-attr 'none'`）下打开与编辑便签/连线产生 `0` 条 `securitypolicyviolation` 和控制台未捕获错误。
   2. 便签输入长文本后视觉自动撑高，观察 Yjs `elements[id].get('h')` 保持不变（不写回共享文档）。
   3. 拖拽便签期间只更新目标 DOM ref 与关联连线，仅在 `pointerup` 提交 1 次 `ORIGIN_CANVAS` 事务，单次 `Ctrl/Cmd+Z` 恢复原位。
-  4. `pnpm check:code` 全绿。
+  4. 新建入口使用共享的有效对象计数。已有 499 个对象时可新增 1 个，到 500 时提示上限。两端离线并发新建后，保留合并出的全部对象，直到数量降至 500 以下才恢复新增。后续对象工具和复制动作复用此判断。
+  5. `pnpm check:code` 全绿。
 
 ---
 
@@ -175,12 +178,12 @@
 - **目标**：在真实桌面浏览器（Chromium + Playwright 双上下文）与真实 Docker Compose 容器中自动化验证 M1 全部高风险闭环，锁定回归防线。
 - **前置依赖**：`M1-08`。
 - **预计改动范围**：
-  - `tests/e2e/helpers/`（Compose 启停/重启/`SIGKILL` 控制、浏览器房间创建与双上下文封装、CSP 违规监听器）
+  - `tests/e2e/helpers/`（参考 `scripts/smoke.mjs` 为容器测试分配独立 Compose 项目与临时卷；同一项目的重启、停机和强杀用例串行执行，结束后清理该项目；封装浏览器双上下文与 CSP 违规监听）
   - `tests/e2e/m1-room-lifecycle.spec.ts`（AC-1 基础：新建纯净空白画布、三路径拒绝不存在房间不建房、严格 CSP `0` 违规）
   - `tests/e2e/m1-sync-undo-ime.spec.ts`（AC-7 全部场景含交错撤销与远程删编辑目标、AC-8 CDP `Input.imeSetComposition` / `Input.insertText` 并发中文 IME 与取消组合 `aXb`）
   - `tests/e2e/m1-offline-durability-chunk.spec.ts`（AC-9 同标签页断网+`beforeunload`+重连合并、在线重启退避重连、全员关闭 `SIGTERM ≤ 5s` 零丢失、持续 10s 每秒写+`SYNC_ACK`+`SIGKILL`+关客户端验证 `RPO ≤ 3s`、以及 `> 64 KB` 首次快照与离线增量双向分片收敛）
 - **验收标准（DoD）**：
-  1. 上述全部 Playwright E2E 与容器级用例在本地真实 Docker Compose 环境中稳定通过。
+  1. 在真实 Docker Compose 环境用 M1-01 的 `pnpm test:e2e` 入口执行上述套件。持久化断言从重启后的全新浏览器上下文读取结果，硬杀用例以客户端收到 ACK 的时刻确定须保留的序号。
   2. M1 验收结论与实测数据（`SIGTERM` 耗时、`SIGKILL` RPO 确认序号、CSP 违规数）在提交记录或验证汇报中明确记录。
   3. `pnpm check`（含 `pnpm smoke`）全绿。
 
@@ -203,7 +206,7 @@
   - 对应单测与 `tests/e2e/m2-awareness.spec.ts`
 - **验收标准（DoD）**：
   1. Playwright 实测通过 **AC-2**：双浏览器 + 同浏览器双标签页（3 个独立会话）头像实时显示与昵称更新；单标签页关闭后另一会话仍可见且被关会话 `≤ 2 s` 内消失；在不同心跳相位阻断网络后 `≤ 15 s` 内移除。
-  2. 测试全选 500 张便签时，单条 Awareness 帧字节 `≤ 16,384` B，在线成员与新入房成员均可看到完整 500 项远端选中描边。
+  2. 用 500 个便签 ID 构造选中状态，经真实 WS 验证单条 Awareness 帧 `≤ 16,384` B，在线成员和新成员收到相同的完整集合。M2-05 接上全选快捷键后复测描边。
   3. 昵称含控制字符与 `U+202E` 经消毒后展示，`pnpm check:code` 全绿。
 
 ---
@@ -214,10 +217,10 @@
 - **预计改动范围**：
   - `apps/web/src/canvas/layers/ZonesLayer.tsx`（分区 `React.memo` 组件、仅顶部标题栏与外框 12px 命中热区、内部空白 `pointer-events: none` 穿透至画布、标题双击协同编辑、拖拽移动与 4 角点缩放、新建与选中永久置底于 `z-index: 10`）
   - `apps/web/src/components/QuickActionBar.tsx`（分区快捷条：5 种白名单配色切换、删除）
-  - `apps/web/src/canvas/CanvasStage.tsx`（按 [DESIGN_TOKENS.md](./DESIGN_TOKENS.md) §4 固化 7 层 `z-index` 与层内 `(zIndex, id)` 确定性排序；`F` 快捷键创建分区后自动切回 `V`）
+  - `apps/web/src/canvas/CanvasStage.tsx`（按 [DESIGN_TOKENS.md](./DESIGN_TOKENS.md) §4 固化 7 层顺序，分区与便签/图形层内按 `(zIndex, id)` 排序，其余层按表中各自的规则渲染；`F` 创建后切回 `V`）
   - 对应单测与 `tests/e2e/m2-zones.spec.ts`
 - **验收标准（DoD）**：
-  1. Playwright 实测通过 **AC-3**：分区内部空白处拖拽触发框选（选择态）或平移（抓手/空格态）且不选中分区；`Ctrl/Cmd+A` 与 `Shift` 点击排除分区；拖拽分区标题栏仅移动分区不带动内部便签；新建或点击分区后层级始终低于便签、图形、连线、画笔与批注。
+  1. 用分区和两张便签验证 AC-3 的命中与层级：在分区内部空白处用抓手拖动可平移画布；拖动标题只移动分区，便签位置保持不变；新建或选中分区后便签和连线仍在其上方。框选与键盘全选由 M2-05 验收。
   2. `pnpm check:code` 全绿。
 
 ---
@@ -227,7 +230,7 @@
 - **前置依赖**：`M2-02`。
 - **预计改动范围**：
   - `apps/web/src/canvas/layers/ElementsLayer.tsx`（扩展支持 `rect` 与 `circle`；圆形拖拽缩放锁定 `w === h` 并夹逼 `[72, 600]`；非编辑态超尺寸文本内部裁剪并展示溢出指示，双击进入编辑态查看与编辑全文；200 字符码点软上限）
-  - `apps/web/src/components/QuickActionBar.tsx`（便签 4 色 / 图形 5 色白名单切换、字号 `sm/md/lg`、复制副本、删除）
+  - `apps/web/src/components/QuickActionBar.tsx`（扩展 M1 便签换色入口，支持便签 4 色、图形 5 色、字号 `sm/md/lg` 与删除。复制按钮随 M2-05 接入）
   - `apps/web/src/components/BottomToolbar.tsx`（`N`/`R`/`O` 创建后自动切回选择工具 `V`）
   - 对应单测与 `tests/e2e/m2-shapes.spec.ts`
 - **验收标准（DoD）**：
@@ -254,15 +257,17 @@
 
 #### M2-05：实现框选多选、批量拖拽、`Ctrl/Cmd+A` 与 `Ctrl/Cmd+D` 复制语义
 - **目标**：实现上层对象多选、批量拖拽、批量删除与符合 [SPEC.md](./SPEC.md) §2.4 语义的副本复制。
-- **前置依赖**：`M2-04`。
+- **前置依赖**：`M2-01`、`M2-04`。
 - **预计改动范围**：
   - `apps/web/src/canvas/MarqueeController.ts`（在画布空白及分区穿透区拖拽选框、相交命中检测仅限上层对象排除分区、选框叠加层 `z-70`）
   - `apps/web/src/canvas/CanvasStage.tsx`（`Shift` 点击增减上层选中、`Ctrl/Cmd+A` 全选上层排除分区、多选整体拖拽与关联连线实时重绘及 `pointerup` 单步提交、批量 `Delete`/`Backspace` 级联删连线）
   - `apps/web/src/sync/duplicate.ts`（单个 `ORIGIN_CANVAS` 事务：坐标 `(+24, +24)` 夹逼、生成 `oldId -> newId`、仅复制双端点均在选中集内的去重可见连线并重定向、更新作者为当前访客、不复制表情、超 500 软上限拦截提示、选中切换至新副本）
+  - `apps/web/src/components/QuickActionBar.tsx`（便签与图形的复制按钮复用键盘复制动作）
   - 对应单测与 `tests/e2e/m2-selection-duplicate.spec.ts`
 - **验收标准（DoD）**：
-  1. Playwright 实测通过 **AC-6**：分区内框选 2 便签 + 上层对象不选中分区；整体拖动连线跟随；`Ctrl/Cmd+D` 复制对象及内部连线 `N1 -> N2`（不复制连向外部 `S1` 的连线、更新作者、置空表情）；批量 `Delete` 级联清理连线且分区原位不动。
-  2. 批量移动、复制、删除各自以 1 步 `Ctrl/Cmd+Z` 完整撤销；`pnpm check:code` 全绿。
+  1. 完成 AC-3 的选择场景：分区内框选、`Shift` 加选和 `Ctrl/Cmd+A` 均排除分区。另在有 500 张便签的房间使用全选快捷键，在线成员及随后加入的成员均看到完整的 500 项描边。
+  2. 验证 AC-6 的 P0 场景：框选分区内两张便签，移动时连线跟随。`Ctrl/Cmd+D` 复制两张便签，重定向内部连线，排除指向分区外图形的连线。仅剩两个对象名额时，该操作应整批拦截。另测快捷条复制单个对象并选中新副本。批量删除级联清理连线，分区原位不动。
+  3. 批量移动、复制、删除各自以 1 步 `Ctrl/Cmd+Z` 完整撤销；`pnpm check:code` 全绿。
 
 ---
 
@@ -298,7 +303,7 @@
 
 #### M2-08：实现表情回应（Reactions）顶层扁平 Set 语义与飘浮动效
 - **目标**：实现 5 种白名单表情的并发无丢票回应与本地短时飘浮动效，保持与 `UndoManager` 完全隔离。
-- **前置依赖**：`M2-03`。
+- **前置依赖**：`M2-06`（含 M2-05 的复制操作，供完整 AC-6 用例使用）。
 - **预计改动范围**：
   - `apps/web/src/sync/reactions-index.ts`（监听顶层 `yReactions` 维护本地内存索引 `Map<elementId, Map<emoji, Set<clientId>>>`，写入事务使用 `ORIGIN_REACTION`）
   - `apps/web/src/components/QuickActionBar.tsx`（便签/图形快捷条添加 5 种白名单表情）
@@ -306,7 +311,7 @@
   - 对应单测与 `tests/e2e/m2-reactions.spec.ts`
 - **验收标准（DoD）**：
   1. Playwright 实测通过 **AC-4（表情闭环）**：双端并发首次点击同一便签 `🔥` 后计数收敛为 `2`；`Ctrl/Cmd+Z` 不撤销表情；再次点击 `🔥` 计数降为 `1`；两人均移出后胶囊消失。
-  2. 复制带表情的便签（`Ctrl/Cmd+D`）时副本表情为空；`pnpm check:code` 全绿。
+  2. 按 AC-6 完整场景框选两张便签及一条笔迹，其中一张便签带表情。移动、复制并删除原选区后，核对三个副本的位置、内部连线的端点、具名对象的作者及空表情集合，分区和外部图形保留原位。`pnpm check:code` 全绿。
 
 ---
 
@@ -330,7 +335,7 @@
 
 ### M3-02：实现反代源 IP 归一（IPv6 `/64`）、全量限流矩阵与连接数硬上限
 - **目标**：落地 [ADR-004](./adr/ADR-004-proxy-ratelimit-and-security.md) §2–§3 全部反滥用与连接护栏，确保前端展示对应拒绝原因且停止无效重连。
-- **前置依赖**：`M1-05`。
+- **前置依赖**：`M1-08`（含 WS 网关与前端状态横幅）。
 - **预计改动范围**：
   - `apps/server/src/security/ip-key.ts`（校验直连 TCP 地址是否命中 `TRUSTED_PROXY_CIDRS`，仅可信反代读取 `X-Real-IP`，还原 `::ffff:` 映射地址，IPv6 按 `/64` 前缀归一）
   - `apps/server/src/security/rate-limiter.ts`（建房 10/min & 60/day 双层滑动窗口返 `429` + `Retry-After`、查房 60/min 突发 20 返 `429`、WS 握手 30/min 突发 10 升级前返 `429`、单 IP 跨房全局 32 / 单房 8 升级后返 `4429`、单房 40 升级后返 `4409`、单连接 Awareness 25/s 突发 40 静默丢弃、Sync 40/s 突发 100 返 `1008` 断连）
@@ -340,7 +345,7 @@
 - **验收标准（DoD）**：
   1. 单测验证不可信来源伪造 `X-Real-IP` 被忽略；同 `/64` 前缀不同 IPv6 地址共享同一限流键。
   2. 集成测试验证超频建房返 `429` 与 `Retry-After`；同 IP 第 9 连接返 `4429 IP_ROOM_CONN_LIMIT`；跨房第 33 连接返 `4429 IP_GLOBAL_CONN_LIMIT`；5 个 IP 各 8 连接后第 6 个 IP 第 41 连接返 `4409 ROOM_FULL`；Awareness 超频静默丢弃不断连，Sync 超频以 `1008 RATE_LIMITED` 断连。
-  3. `pnpm check:code` 全绿。
+  3. 分开测试建房日限额、查房频控和升级前的握手频控，断言 HTTP `429`。连接数用例给握手桶留出补充时间，验证各自的 WS 关闭码。关闭连接后复测名额释放。`pnpm check:code` 全绿。
 
 ---
 
@@ -348,7 +353,7 @@
 - **目标**：实现单房 4 MB 存储硬上限的完整前后端闭环，确保拒写不污染服务端状态、三端视图一致、发送端超限走同一回同步路径，且单人房间可通过删除对象释放空间后恢复可写。
 - **前置依赖**：`M1-06`、`M1-08`、`M3-02`。
 - **预计改动范围**：
-  - `apps/server/src/rooms/room-manager.ts`（维护 `lastCompactBytes + bytesSinceCompact`，逼近 `3.9 MB` 先压缩校准，再由临时 `Y.Doc({ gc: true })` 测算压缩体积；超 `4 MB` 拒绝写入、保持原 `room.doc` 不变、置 `rooms.is_full = 1`、停收该连接后续帧；满态仅放行经临时文档验证能缩小快照的删除；回落 `< 3.8 MB` 清除 `is_full` 并广播 `ROOM_WRITABLE`）
+  - `apps/server/src/rooms/room-manager.ts`（维护 `lastCompactBytes + bytesSinceCompact`，逼近 3.9 MB 时压缩校准，在临时文档上测算候选快照体积。超 4 MB 时保留原文档、置 `rooms.is_full = 1` 并停收该连接后续帧。满态仅放行经校验能缩小快照的删除。快照回落至 3.8 MB 以下且全站预算充足时清除 `is_full` 并广播 `ROOM_WRITABLE`。全站预算由 M3-04 接入。）
   - `apps/server/src/ws/ws-gateway.ts`（广播 `0x04 CTRL ROOM_STORAGE_FULL` / `ROOM_WRITABLE`、以 `4413` 关断被拒连接、支持「重新检查」按当前压缩体积重判）
   - `apps/web/src/sync/sync-client.ts`、`apps/web/src/pages/RoomPage.tsx`、`apps/web/src/components/StatusBanner.tsx`（收到 `4413` 或本地离线单批超 `4,259,840 B` 时：提示本批未保存、解除对应 `beforeunload`、销毁脏 `Y.Doc`、以新随机 `clientID` 重连拉取权威快照；满额只读保护态禁止新建/输入/绘制/复制/拖拽修改、仅保留删除对象与「重新检查」按钮）
   - 对应单测与 `tests/e2e/m3-storage-full.spec.ts`
@@ -361,18 +366,20 @@
 
 ### M3-04：实现内存双上限 LRU 淘汰（`4503`）与全站 `5000` 房 / `2048 MB` 磁盘预算及回收
 - **目标**：落地单机内存活跃双上限（`200` 房 + `16 MiB` 共享编码预算与校验副本预留）和全站磁盘双路径护栏（建房与写入双校验 + `64 MiB` WAL 预留 + 先提交 SQLite 再 `checkpoint`/`incremental_vacuum`/`checkpoint` 缩容回收）。
-- **前置依赖**：`M3-03`。
+- **前置依赖**：`M3-03`、`M3-01`（建房容量提示）。
+- **审阅顺序**：先单独验证内存预算和 `4503` 重试，再审阅全站磁盘事务和 `4413` 回同步。两组用例分别使用可调小的预算触发边界。
 - **审批门禁**：**需维护者确认**（向 `deploy/docker-compose.yml` 的 `app` 服务补充 [ADR-002](./adr/ADR-002-storage-and-room-lifecycle.md) §3.3 要求的 `NODE_OPTIONS=--max-old-space-size=1536`）。
 - **预计改动范围**：
-  - `apps/server/src/rooms/room-manager.ts`（实现闲置 `60 s` LRU 卸载、加载与在线写入前按最大驻留房校验副本预留编码预算、全进程串行分配校验副本、淘汰闲置房后仍不足返 `4503 SERVER_BUSY`、全站磁盘预算实时核算 `db+wal+shm+pending+WAL_RESERVE`、达普通写入水位时串行执行缩容删除事务：先提交快照替换与清理增量，再执行 `checkpoint` → `incremental_vacuum` → `checkpoint` 重算物理占用，提交成功后再更新内存 `room.doc`/广播/ACK，空间恢复后放开普通写入）
+  - `apps/server/src/rooms/room-manager.ts`（零连接房间闲置 60 s 后卸载。加载和写入时为增长及最大驻留房的一份校验副本预留预算，全进程串行分配副本。淘汰闲置房后预算仍不足时返回 `4503 SERVER_BUSY`。）
+  - 按 `db + wal + shm + pending + WAL_RESERVE` 核算磁盘用量。到普通写入水位时，串行处理经校验可缩小快照的删除。确认物理余量足以容纳快照替换事务及 WAL 后，原子提交快照、计数和增量清理。提交成功即可更新原 `room.doc`、广播并 ACK。随后执行 `checkpoint → incremental_vacuum → checkpoint`，按实测文件大小决定何时恢复普通写入。
   - `apps/server/src/http/routes.ts`（建房校验 `totalRooms < MAX_TOTAL_ROOMS` 与全站剩余预算，超限返 `503 STORAGE_CAPACITY_EXCEEDED` 且不删旧房）
-  - `apps/web/src/components/StatusBanner.tsx`（处理 `4503 SERVER_BUSY` 保留本地未确认改动并提供手动重试；处理 `503` 建房提示）
+  - `apps/server/src/ws/ws-gateway.ts`、`apps/web/src/sync/sync-client.ts`、`apps/web/src/components/StatusBanner.tsx`（已有房间扩容触达全站水位时，复用 M3-03 的回同步流程并显示全站容量提示：服务端发 `STORAGE_CAPACITY_EXCEEDED` 控制帧，以 `4413` 关闭写入方连接。`4503 SERVER_BUSY` 则保留本地文档、待确认改动与离页保护，提供手动重试。入口页处理建房 `503`。）
   - `deploy/docker-compose.yml`（确认后补充 `NODE_OPTIONS=--max-old-space-size=1536`）
   - 对应单测与集成测试
 - **验收标准（DoD）**：
   1. 单测与集成测试验证内存房间数与编码字节双上限优先淘汰闲置零连接房，全为在线房且预算不足时返 `4503` 而不覆盖已有房，客户端保留未确认改动并可重试成功。
   2. 集成测试验证总房数触达 `MAX_TOTAL_ROOMS` 或总磁盘触达 `MAX_STORAGE_MB` 时建房返 `503` 且既有房间完好；已有房间达全站普通写入水位后拒绝扩容写入，仅放行缩容删除，完成 `checkpoint`/`incremental_vacuum`/`checkpoint` 回收并重启后数据一致且恢复普通写入。
-  3. `pnpm check`（含 `pnpm smoke`）全绿。
+  3. 分别模拟预留空间不足、SQLite 事务回滚和提交后 checkpoint 暂未完成。前两种情况保留原快照、队列与内存状态，观察端没有收到更新，写入方没有收到 ACK。第三种情况按已提交的删除恢复，维持写入限制并重试回收；重启后删除仍生效，实测磁盘预算充足才恢复普通写入。`pnpm check` 全绿。
 
 ---
 
@@ -393,14 +400,14 @@
 
 ### M3-06：全量安全/日志验收、多 IP 20 并发压测、2 GiB 容器校准与跨浏览器回归（AC-10 封板）
 - **目标**：执行全量安全攻防测试、全链路日志明文 `roomId` 核查、标准 500 对象 + 20 并发性能基线压测、2 GiB 容器内存预算校准，并沉淀 4 浏览器中文 IME 人工回归记录，完成 MVP 准出。
-- **前置依赖**：`M3-01` – `M3-05`（若 M2-P1 未裁剪则含 `M2-06` – `M2-08`）。
+- **前置依赖**：`M2-07`、`M2-08`（含画笔、表情及其 P0 前置卡）和 `M3-01` 至 `M3-05`。P1 延期时可先跑已实现功能的回归，记录待验条目；补齐 P1 并完成以下用例后再签核完整 MVP。
 - **预计改动范围**：
   - `tests/e2e/m3-security-and-logs.spec.ts`（AC-10 XSS/富文本粘贴/伪造非法 CRDT 字段与非法端点连线/非法 `Origin` 握手/响应头 `Referrer-Policy` 与严格 CSP 细则/未分片 `> 64 KB` 帧 `1009`/触发上游 502 后对 app stdout 与 Caddy `access.json`/`runtime.json` 执行明文 `roomId` `grep` 核查）
   - `tests/e2e/m3-perf-and-load.spec.ts`（构建标准 500 对象基准集：10 分区 + 220 约 80 字便签 + 100 矩形/圆形 + 100 连线 + 40 条 150–300 点画笔 + 30 批注；多来源 IP 建立 20 并发连接采集 `≥ 300` 帧交互单帧耗时、`≥ 100` 次对象与光标同步延迟、`≥ 10` 次冷启动首屏；验证 5 IP × 8 连接后第 6 IP 第 41 连接 `4409`；2 GiB 容器冷加载/在线增长/校验副本峰值 RSS 与 V8 堆采样）
   - `docs/VERIFY_CHECKLIST.md`（记录自动化压测数据、2 GiB 容器内存校准结论、Docker 源 IP 保真核查结果与 Chrome / Edge / Firefox / Safari 最新稳定版系统中文 IME 人工回归清单）
 - **验收标准（DoD）**：
   1. 安全与日志套件全绿，app 与 Caddy 全部日志中不存在明文 `roomId`。
-  2. 标准 500 对象 + 20 并发实测达标：单帧耗时 `p95 ≤ 33.3 ms`、对象同步 `p95 ≤ 200 ms`、光标同步 `p95 ≤ 250 ms`、冷启动首屏 `p95 ≤ 2 s`。
+  2. 按 SPEC §4.2 在至少 3 个来源 IP 上建立 20 个连接，每 IP 最多 8 个。1 个真实桌面浏览器采集渲染及首屏，19 个 WS/CRDT 客户端以 10–15 Hz 发送光标并持续编辑。标准 500 对象下连续采集至少 300 帧，记录单帧 p50（目标 ≤ 16.7 ms）与 p95（≤ 33.3 ms）；对象和光标各采至少 100 次，p95 分别 ≤ 200 ms 和 ≤ 250 ms；至少 10 次已持久化房间的冷启动首屏可交互时间 p95 ≤ 2 s。
   3. 2 GiB 容器内完成冷加载、在线增长与校验副本峰值 RSS/堆采样；若需微调 `MAX_ACTIVE_ROOMS_BYTES_MB` 默认值，先经维护者确认后同步回写 `ARCHITECTURE.md` 与 `.env.example`。
   4. 4 浏览器中文 IME 人工回归清单与 `pnpm check` 全部通过。
 
@@ -412,14 +419,14 @@
 | :--- | :--- | :--- |
 | **AC-1**（建房、最近访问、动态 TTL、双路径防自动建房、过期移除） | `M1-04`, `M1-05`, `M1-08`, `M1-09`, `M3-01` | 服务端集成测 + Playwright E2E + Compose 容器测试 |
 | **AC-2**（免登录身份、多标签页独立会话、插值光标、≤2s / ≤15s 离场） | `M1-05`, `M2-01` | WS 集成测 + Playwright 多上下文（含不同心跳相位断网） |
-| **AC-3**（背景分区防误触、穿透框选/平移、`Ctrl+A` 排除、层级锁定） | `M2-02` | Playwright E2E |
+| **AC-3**（背景分区防误触、穿透框选/平移、`Ctrl+A` 排除、层级锁定） | `M2-02`, `M2-05` | Playwright E2E |
 | **AC-4**（便签本地长高不写回、圆形等比与 200 字裁剪、表情扁平 Set 与不入 Undo） | `M1-02`, `M1-08`, `M2-03`, `M2-08` | 共享/前端单测 + Playwright 双上下文 |
 | **AC-5**（连线反向错开/重边去重与原子删、画笔移动删除、空批注丢弃与本地折叠） | `M1-02`, `M2-04`, `M2-06`, `M2-07` | 共享/前端单测 + Playwright 双上下文 |
-| **AC-6**（分区内框选、批量拖动连线跟随、`Ctrl+D` 内部连线复制语义、批量删） | `M2-05`, `M2-06` | 单测 + Playwright E2E |
-| **AC-7**（字符级合并、编辑会话边界、交错撤销重做、原子级联撤销、远程删安全退出） | `M1-07`, `M1-09` | Yjs/jsdom 单测 + Playwright 双上下文 |
+| **AC-6**（分区内框选、批量拖动连线跟随、`Ctrl+D` 内部连线复制语义、批量删） | `M2-05`, `M2-06`, `M2-08` | 单测 + Playwright E2E |
+| **AC-7**（字符级合并、编辑会话边界、交错撤销重做、原子级联撤销、远程删安全退出） | `M1-07`, `M1-08`, `M1-09` | Yjs/jsdom 单测 + Playwright 双上下文 |
 | **AC-8**（中文 IME 并发组合保护、延后截断、取消组合 `aXb`、4 浏览器矩阵） | `M1-07`, `M1-09`, `M3-06` | 单测 + Playwright Chromium CDP + 4 浏览器人工回归 |
 | **AC-9**（断网重连合并、`beforeunload`、在线重启、`SIGTERM ≤ 5s`、`SIGKILL RPO ≤ 3s`、TTL 清理与只读视图、增量后强杀过空房 TTL） | `M1-03`, `M1-04`, `M1-06`, `M1-09`, `M3-05` | 单测 + Playwright + 真实 Docker Compose 重启/强杀 |
-| **AC-10**（XSS/规范化/Origin/CSP、多 IP 限流与 41 连接、20 并发 500 对象性能、>64 KB 分片与 `1009`、4 MB 满态与全站回收、500 选集 Awareness、2 GiB 内存校准、日志脱敏） | `M1-02`, `M1-04`, `M1-05`, `M1-09`, `M2-01`, `M3-02`, `M3-03`, `M3-04`, `M3-06` | 单测 + 集成测 + Playwright + 多 IP 容器压测与日志 `grep` |
+| **AC-10**（XSS/规范化/Origin/CSP、多 IP 限流与 41 连接、20 并发 500 对象性能、>64 KB 分片与 `1009`、4 MB 满态与全站回收、500 选集 Awareness、2 GiB 内存校准、日志脱敏） | `M1-02`, `M1-04`, `M1-05`, `M1-09`, `M2-01`, `M2-05`, `M3-02`, `M3-03`, `M3-04`, `M3-06` | 单测 + 集成测 + Playwright + 多 IP 容器压测与日志核对 |
 
 ---
 
@@ -427,5 +434,5 @@
 
 确认以下三点后即可将本文档标记为「阶段 3 已确认」并从 `M1-01` 启动阶段 4：
 1. 任务卡拆分粒度（共 23 张：M1 9 张、M2-P0 5 张、M2-P1 3 张、M3 6 张）与执行顺序是否合适。
-2. `M1-01` 集中完成 [ARCHITECTURE.md](./ARCHITECTURE.md) §1.2 已审批依赖安装与前端 ESLint/Vitest/Playwright 配置，避免后续每张业务卡反复触碰 `CODEOWNERS` 护栏文件，是否认可该安排。
-3. M2-P1（画笔、批注、表情）保持在当前迭代内顺接 M2-P0 执行，还是先完整打通 M1 + M2-P0 + M3 再补 M2-P1。
+2. 是否由 `M1-01` 集中确认直接依赖清单并配置前端 ESLint、Vitest 和 Playwright。具体新增包按该卡的审批门禁执行。
+3. 确认 M2-P1（画笔、批注、表情）的排期：默认顺接 M2-P0，也可先完成 M3-01 至 M3-05，再补齐 P1 并执行 M3-06 完整验收。
