@@ -17,8 +17,13 @@ import { QuickActionBar } from "../components/QuickActionBar";
 import { StatusBanner } from "../components/StatusBanner";
 import { Toast } from "../components/Toast";
 import { TopBar } from "../components/TopBar";
-import { identityStore, rememberRoom } from "../store/identity-store";
+import {
+  identityStore,
+  rememberRoom,
+  renameIdentity,
+} from "../store/identity-store";
 import { createRoomUiStore } from "../store/ui-store";
+import { RoomAwareness, type OnlineMember } from "../sync/awareness";
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
@@ -42,6 +47,8 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
   const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
   const [showInviteLink, setShowInviteLink] = useState(false);
+  const [presence, setPresence] = useState<RoomAwareness>();
+  const [members, setMembers] = useState<readonly OnlineMember[]>([]);
   const clientRef = useRef<SyncClient | null>(null);
   const identity = useStore(identityStore, (state) => state.identity);
   const status = useStore(ui, (state) => state.status);
@@ -53,6 +60,9 @@ export function RoomPage({ roomId }: { roomId: string }) {
     const abort = new AbortController();
     let release = () => {};
     let client: SyncClient | undefined;
+    let awareness: RoomAwareness | undefined;
+    let unsubscribeIdentity: (() => void) | undefined;
+    let unsubscribeSelection: (() => void) | undefined;
 
     function bind(doc: Y.Doc): void {
       release();
@@ -97,10 +107,29 @@ export function RoomPage({ roomId }: { roomId: string }) {
           setObjectLimit(instance.maxObjectsSoftCap);
         }
 
+        awareness = new RoomAwareness(
+          identityStore.getState().identity,
+          (payload) => client?.sendAwareness(payload),
+          (next) => {
+            if (!abort.signal.aborted) setMembers(next);
+          },
+        );
+        setPresence(awareness);
+        unsubscribeIdentity = identityStore.subscribe((next, before) => {
+          if (next.identity !== before.identity)
+            awareness?.setIdentity(next.identity);
+        });
+        unsubscribeSelection = ui.subscribe((next, before) => {
+          if (next.selected !== before.selected) {
+            awareness?.setSelection(next.selected ? [next.selected.id] : []);
+          }
+        });
         client = new SyncClient({
           url: roomSocketUrl(roomId),
+          onAwareness: (payload) => awareness?.receive(payload),
           onStatus(next) {
             if (abort.signal.aborted) return;
+            awareness?.setConnected(next.state === "CONNECTED");
             ui.setState({
               status: next,
               ...(next.state === "REJECTED" || next.isStorageFull
@@ -136,6 +165,9 @@ export function RoomPage({ roomId }: { roomId: string }) {
 
     return () => {
       abort.abort();
+      unsubscribeIdentity?.();
+      unsubscribeSelection?.();
+      awareness?.destroy();
       release();
       client?.destroy();
       if (clientRef.current === client) clientRef.current = null;
@@ -186,6 +218,9 @@ export function RoomPage({ roomId }: { roomId: string }) {
     <div className="room-page">
       <TopBar
         title={title}
+        identity={identity}
+        members={members}
+        onNickname={renameIdentity}
         status={status}
         undo={room?.undo}
         canEdit={editable}
@@ -204,6 +239,8 @@ export function RoomPage({ roomId }: { roomId: string }) {
           undo={room.undo}
           ui={ui}
           identity={identity}
+          presence={presence}
+          members={members}
           objectLimit={objectLimit}
           canEdit={editable}
           canDelete={deletable}

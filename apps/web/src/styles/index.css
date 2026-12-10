@@ -527,3 +527,134 @@ a {
     top: 122px;
   }
 }
+
+.tone-peer-indigo {
+  --peer-color: #5b5ce6;
+}
+.tone-peer-pink {
+  --peer-color: #ec4899;
+}
+.tone-peer-orange {
+  --peer-color: #f97316;
+}
+.tone-peer-emerald {
+  --peer-color: #10b981;
+}
+.tone-peer-sky {
+  --peer-color: #0ea5e9;
+}
+.tone-peer-violet {
+  --peer-color: #8b5cf6;
+}
+.tone-peer-rose {
+  --peer-color: #f43f5e;
+}
+.tone-peer-amber {
+  --peer-color: #f59e0b;
+}
+
+.member-controls,
+.extra-members {
+  position: relative;
+}
+.member-list,
+.extra-members li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.member-edit-button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.member-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--peer-color) 24%, white);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.extra-members-toggle {
+  cursor: pointer;
+  background: #eef2ff;
+}
+.extra-members ul,
+.nickname-form {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  min-width: 160px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 5px 18px rgba(15, 23, 42, 0.12);
+}
+.extra-members li {
+  padding: 4px;
+  white-space: nowrap;
+}
+.nickname-form {
+  display: grid;
+  gap: 8px;
+  width: min(220px, 58vw);
+}
+.nickname-form input {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--glass-border);
+  border-radius: 6px;
+}
+.nickname-form label {
+  font-size: 13px;
+  font-weight: 650;
+}
+.remote-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 16px 0 0 13px;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 650;
+  text-shadow:
+    -1px 0 white,
+    0 1px white,
+    1px 0 white,
+    0 -1px white;
+}
+.remote-cursor::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 15px;
+  height: 17px;
+  background: var(--peer-color);
+  clip-path: polygon(0 0, 100% 56%, 54% 61%, 25% 100%);
+}
+.remote-selection {
+  position: absolute;
+  inset: calc(-1 * var(--selection-offset, 3px));
+  pointer-events: none;
+  border: 2px solid var(--peer-color);
+  border-radius: 16px;
+}
+
+@media (max-width: 550px) {
+  .member-avatar {
+    width: 21px;
+    height: 21px;
+    font-size: 10px;
+  }
+  .member-list {
+    gap: 2px;
+  }
+}

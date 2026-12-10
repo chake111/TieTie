@@ -6,11 +6,13 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  AVATAR_TONES,
   CARD_TONES,
   FONT_SIZES,
   TEXT_LIMITS,
   type NormalizedElement,
 } from "@tietie/shared";
+import type { OnlineMember } from "../../sync/awareness";
 import type { UndoController } from "../../sync/undo-controller";
 import { PlainCollaborativeTextEditor } from "../PlainCollaborativeTextEditor";
 import type { Box } from "../actions";
@@ -43,6 +45,7 @@ interface StickyNoteProps extends NormalizedElement, NoteEvents {
   editing: boolean;
   canEdit: boolean;
   undo: UndoController;
+  remoteSelection: readonly OnlineMember[] | undefined;
 }
 
 const StickyNote = memo(function StickyNote({
@@ -60,6 +63,7 @@ const StickyNote = memo(function StickyNote({
   editing,
   canEdit,
   undo,
+  remoteSelection,
   onRegister,
   onPress,
   onEdit,
@@ -95,6 +99,16 @@ const StickyNote = memo(function StickyNote({
         if (canEdit && !editing) onEdit(id);
       }}
     >
+      {remoteSelection?.map((member, index) => (
+        <span
+          key={member.sessionId}
+          aria-hidden="true"
+          className={`remote-selection ${AVATAR_TONES[member.color].className}`}
+          ref={(node) => {
+            node?.style.setProperty("--selection-offset", `${3 + index * 2}px`);
+          }}
+        />
+      ))}
       {editing ? (
         <PlainCollaborativeTextEditor
           controller={undo}
@@ -135,6 +149,7 @@ interface ElementsLayerProps extends NoteEvents {
   editingId: string | undefined;
   canEdit: boolean;
   undo: UndoController;
+  remoteSelections: ReadonlyMap<string, readonly OnlineMember[]>;
 }
 
 export function ElementsLayer({
@@ -144,6 +159,7 @@ export function ElementsLayer({
   editingId,
   canEdit,
   undo,
+  remoteSelections,
   ...events
 }: ElementsLayerProps) {
   return (
@@ -153,6 +169,7 @@ export function ElementsLayer({
           key={note.id}
           {...note}
           {...events}
+          remoteSelection={remoteSelections.get(note.id)}
           selected={selectedId === note.id}
           linking={arrowStart === note.id}
           editing={editingId === note.id}

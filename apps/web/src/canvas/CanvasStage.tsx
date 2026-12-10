@@ -18,6 +18,7 @@ import {
 } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
 import type { RoomUiStore, Tool, Viewport } from "../store/ui-store";
+import type { OnlineMember, RoomAwareness } from "../sync/awareness";
 import type { UndoController } from "../sync/undo-controller";
 import {
   addArrow,
@@ -32,6 +33,7 @@ import {
 import { ArrowsLayer } from "./layers/ArrowsLayer";
 import { ElementsLayer, paintNote, type Corner } from "./layers/ElementsLayer";
 import { ViewportController } from "./ViewportController";
+import { CursorOverlay } from "./CursorOverlay";
 
 type PanGesture = {
   kind: "pan";
@@ -58,6 +60,8 @@ interface CanvasStageProps {
   undo: UndoController;
   ui: RoomUiStore;
   identity: Identity;
+  presence: RoomAwareness | undefined;
+  members: readonly OnlineMember[];
   objectLimit: number;
   canEdit: boolean;
   canDelete: boolean;
@@ -97,12 +101,15 @@ export function CanvasStage({
   undo,
   ui,
   identity,
+  presence,
+  members,
   objectLimit,
   canEdit,
   canDelete,
 }: CanvasStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
+  const cursorsRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<ViewportController | null>(null);
   const redrawArrows = useRef<((id?: string) => void) | null>(null);
   const gestureRef = useRef<Gesture | undefined>(undefined);
@@ -115,6 +122,17 @@ export function CanvasStage({
   const arrowStart = useStore(ui, (state) => state.arrowStart);
   const editing = useStore(ui, (state) => state.editing);
   const zoom = useStore(ui, (state) => state.viewport.zoom);
+  const remoteSelections = useMemo(() => {
+    const owners = new Map<string, OnlineMember[]>();
+    for (const member of members) {
+      for (const id of member.selectedIds) {
+        const previous = owners.get(id);
+        if (previous) previous.push(member);
+        else owners.set(id, [member]);
+      }
+    }
+    return owners;
+  }, [members]);
 
   const notes = useMemo(
     () =>
@@ -163,6 +181,12 @@ export function CanvasStage({
       gestureRef.current = undefined;
     };
   }, [ui]);
+
+  useEffect(() => {
+    if (!presence || !cursorsRef.current) return;
+    const overlay = new CursorOverlay(cursorsRef.current, presence);
+    return () => overlay.destroy();
+  }, [presence]);
 
   const registerNote = useCallback((id: string, node: HTMLElement | null) => {
     const previous = nodes.current.get(id);
@@ -354,6 +378,9 @@ export function CanvasStage({
   );
 
   function onMove(event: PointerEvent<HTMLDivElement>): void {
+    const viewport = viewportRef.current;
+    if (presence && viewport)
+      presence.setCursor(viewport.screenToWorld(pointAt(event)));
     const gesture = gestureRef.current;
     if (!gesture || gesture.pointerId !== event.pointerId) return;
     const dx = event.clientX - gesture.origin.x;
@@ -436,6 +463,7 @@ export function CanvasStage({
         className={`canvas-viewport tool-${tool}`}
         onPointerDown={onStagePress}
         onPointerMove={onMove}
+        onPointerLeave={() => presence?.setCursor(undefined)}
         onPointerUp={(event) => finishGesture(event, true)}
         onPointerCancel={(event) => finishGesture(event, false)}
         onLostPointerCapture={(event) => finishGesture(event, false)}
@@ -459,6 +487,7 @@ export function CanvasStage({
             arrowStart={arrowStart}
             editingId={editing?.root === "elements" ? editing.id : undefined}
             canEdit={canEdit}
+            remoteSelections={remoteSelections}
             undo={undo}
             onRegister={registerNote}
             onPress={onNotePress}
@@ -468,7 +497,11 @@ export function CanvasStage({
           />
           <div className="world-layer-pane layer-labels" />
           <div className="world-layer-pane layer-comments" />
-          <div className="world-layer-pane layer-awareness" />
+          <div
+            ref={cursorsRef}
+            className="world-layer-pane layer-awareness"
+            aria-hidden="true"
+          />
         </div>
       </div>
       <div className="zoom-controls" role="group" aria-label="视口缩放">

@@ -348,13 +348,17 @@ const MAX_ENCODED_SELECTION = Math.ceil(
   (MAX_SELECTION_ITEMS * UUID_BYTES * 4) / 3,
 );
 
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
 export function encodeUuidSelection(ids: readonly string[]): string {
   if (ids.length > MAX_SELECTION_ITEMS)
     throw new RangeError("Too many selected IDs");
   const bytes = new Uint8Array(ids.length * UUID_BYTES);
   let offset = 0;
   for (const id of ids) {
-    if (!UUID_PATTERN.test(id)) throw new RangeError("Expected UUID");
+    if (!isUuid(id)) throw new RangeError("Expected UUID");
     const hex = id.replaceAll("-", "");
     for (let index = 0; index < hex.length; index += 2) {
       bytes[offset++] = Number.parseInt(hex.slice(index, index + 2), 16);

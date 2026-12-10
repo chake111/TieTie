@@ -116,6 +116,14 @@ export const identityStore = createStore(() => ({
   recentRooms: readRecents(),
 }));
 
+export function renameIdentity(value: string): void {
+  const nickname = sanitizeNickname(value);
+  if (!nickname) return;
+  const identity = { ...identityStore.getState().identity, nickname };
+  identityStore.setState({ identity });
+  write(IDENTITY_KEY, identity);
+}
+
 export function rememberRoom(roomId: string, title: string): void {
   const entry = { roomId, title: normalizeTitle(title), visitedAt: Date.now() };
   const recentRooms = [
