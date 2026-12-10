@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Local dependencies and build output"
+paths = ['''(^|/)(node_modules|dist|coverage|\.local)(/|$)''']

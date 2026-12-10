@@ -73,10 +73,7 @@ TieTie 面向公网免登录部署，面临房间 ID 泄露、匿名建房/连�
 ## 4. `roomId` 全链路日志脱敏与轮转策略
 
 1. **Caddy 访问日志与默认错误日志双过滤**：
-   - 不仅在站点块 `log { ... }`（访问日志），同时在全局选项块 **`log default { ... }`**（覆盖 `reverse_proxy` 502 等错误日志中可能携带的 `request>uri` 与错误详情）配置 `format filter` 对 `request>uri`、`request>headers>Referer` 及相关字符串字段应用 RE2 正则脱敏：
-     - 将 `/r/[A-Za-z0-9_-]{8,}` 替换为 `/r/[REDACTED]`；
-     - 将 `/api/rooms/[A-Za-z0-9_-]{8,}` 替换为 `/api/rooms/[REDACTED]`；
-     - 将 `/ws/[A-Za-z0-9_-]{8,}` 替换为 `/ws/[REDACTED]`；
+   - 站点访问日志与全局 `log default` 共用过滤器。写盘前删除 `request>uri`、请求头和响应头，错误消息中的路径和查询串替换为 `[REDACTED]`。用状态码和耗时排查上游 502。
    - 配置内置轮转：`roll_size 50mb`、`roll_keep 7`、`roll_keep_for 168h`（7 天自动过期清理）。
 2. **应用结构化日志（Fastify + Pino JSON）**：
    - Fastify 初始化设置 **`disableRequestLogging: true`**（关闭默认记录完整 `req.url` 的内置请求日志），通过自定义钩子与统一工具函数 `hashRoomIdForLog(roomId)` 输出 `sha256(roomId + processSalt).slice(0, 10)`（仅同次进程内可关联排障，无法反推房间链接）。

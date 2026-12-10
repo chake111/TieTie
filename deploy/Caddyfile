@@ -1,0 +1,44 @@
+(private_log) {
+	output file /var/log/caddy/{args[0]}.json {
+		roll_size 50MiB
+		roll_keep 7
+		roll_keep_for 168h
+	}
+	format filter {
+		wrap json
+		fields {
+			request>uri delete
+			request>headers delete
+			resp_headers delete
+			msg regexp "[^[:space:]]*[/?][^[:space:]]*" "[REDACTED]"
+		}
+	}
+}
+
+{
+	log default {
+		import private_log runtime
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	log {
+		import private_log access
+	}
+
+	map {$PUBLIC_ORIGIN:http://localhost:8080} {ws_origin} {
+		~^https://(.+)$ wss://${1}
+		~^http://(.+)$ ws://${1}
+	}
+	header {
+		Referrer-Policy no-referrer
+		X-Content-Type-Options nosniff
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' data:; font-src 'self'; connect-src 'self' {ws_origin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+	}
+	reverse_proxy app:{$PORT:3000} {
+		header_up X-Real-IP {remote_host}
+		header_down -Content-Security-Policy
+		header_down -X-Content-Type-Options
+		header_down -Referrer-Policy
+	}
+}
