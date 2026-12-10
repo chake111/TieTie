@@ -77,6 +77,11 @@ export class ViewportController {
   }
 
   #wheel = (event: WheelEvent): void => {
+    if (
+      event.target instanceof Element &&
+      event.target.closest(".shape-editor")
+    )
+      return;
     event.preventDefault();
     const bounds = this.stage.getBoundingClientRect();
     const factor =

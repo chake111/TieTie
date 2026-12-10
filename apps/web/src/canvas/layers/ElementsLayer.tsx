@@ -10,6 +10,7 @@ import {
   CARD_TONES,
   FONT_SIZES,
   TEXT_LIMITS,
+  type ElementType,
   type NormalizedElement,
 } from "@tietie/shared";
 import type { OnlineMember } from "../../sync/awareness";
@@ -17,21 +18,26 @@ import type { UndoController } from "../../sync/undo-controller";
 import { PlainCollaborativeTextEditor } from "../PlainCollaborativeTextEditor";
 import { corners, type Box, type Corner } from "../actions";
 
-export function paintNote(element: HTMLElement, { x, y, w, h }: Box): void {
+export function paintElement(
+  element: HTMLElement,
+  { x, y, w, h }: Box,
+  sticky: boolean,
+): void {
   element.style.transform = `translate(${x}px, ${y}px)`;
   element.style.width = `${w}px`;
-  element.style.minHeight = `${h}px`;
+  element.style.minHeight = sticky ? `${h}px` : "";
+  element.style.height = sticky ? "" : `${h}px`;
 }
 
-interface NoteEvents {
+interface ElementEvents {
   onRegister(id: string, node: HTMLElement | null): void;
   onPress(id: string, event: PointerEvent<HTMLElement>, corner?: Corner): void;
   onEdit(id: string): void;
   onExit(): void;
-  onLimit(): void;
+  onLimit(type: ElementType): void;
 }
 
-interface StickyNoteProps extends NormalizedElement, NoteEvents {
+interface ElementProps extends NormalizedElement, ElementEvents {
   selected: boolean;
   linking: boolean;
   editing: boolean;
@@ -40,8 +46,9 @@ interface StickyNoteProps extends NormalizedElement, NoteEvents {
   remoteSelection: readonly OnlineMember[] | undefined;
 }
 
-const StickyNote = memo(function StickyNote({
+const CanvasElement = memo(function CanvasElement({
   id,
+  type,
   x,
   y,
   w,
@@ -61,8 +68,12 @@ const StickyNote = memo(function StickyNote({
   onEdit,
   onExit,
   onLimit,
-}: StickyNoteProps) {
+}: ElementProps) {
+  const sticky = type === "sticky";
+  const label = sticky ? "便签" : type === "circle" ? "圆形" : "矩形";
   const element = useRef<HTMLElement | null>(null);
+  const shapeText = useRef<HTMLDivElement>(null);
+  const overflow = useRef<HTMLSpanElement>(null);
   const register = useCallback(
     (node: HTMLElement | null) => {
       element.current = node;
@@ -71,18 +82,42 @@ const StickyNote = memo(function StickyNote({
     [id, onRegister],
   );
   useLayoutEffect(() => {
-    if (element.current) paintNote(element.current, { x, y, w, h });
-  }, [x, y, w, h]);
+    if (element.current) paintElement(element.current, { x, y, w, h }, sticky);
+  }, [x, y, w, h, sticky]);
+  useLayoutEffect(() => {
+    const body = shapeText.current;
+    const indicator = overflow.current;
+    if (body && indicator)
+      indicator.hidden = body.scrollHeight <= body.clientHeight;
+  }, [editing, fontSize, h, sticky, text, w]);
 
   // eslint-disable-next-line security/detect-object-injection -- color and fontSize were normalized against the token lists.
   const tone = CARD_TONES[color];
   // eslint-disable-next-line security/detect-object-injection -- fontSize is a normalized token.
   const font = FONT_SIZES[fontSize];
+  const body = editing ? (
+    <PlainCollaborativeTextEditor
+      controller={undo}
+      target={{ root: "elements", id }}
+      ariaLabel={sticky ? "编辑便签" : "编辑图形正文"}
+      maxCodePoints={sticky ? TEXT_LIMITS.sticky.soft : TEXT_LIMITS.shape.soft}
+      className={`${sticky ? "note-text note-editor" : "shape-text shape-editor"} ${font.className}`}
+      onExit={onExit}
+      onLimit={() => onLimit(type)}
+    />
+  ) : (
+    <div
+      ref={sticky ? undefined : shapeText}
+      className={`${sticky ? "note-text" : "shape-text"} ${font.className}`}
+    >
+      {text}
+    </div>
+  );
   return (
     <article
       ref={register}
-      aria-label="便签"
-      className={`sticky-note ${tone.className}${selected ? " is-selected" : ""}${linking ? " is-link-source" : ""}`}
+      aria-label={label}
+      className={`${sticky ? "sticky-note" : `canvas-shape shape-${type}`} ${tone.className}${selected ? " is-selected" : ""}${linking ? " is-link-source" : ""}`}
       onPointerDown={(event) => {
         if (!editing) onPress(id, event);
       }}
@@ -101,31 +136,37 @@ const StickyNote = memo(function StickyNote({
           }}
         />
       ))}
-      {editing ? (
-        <PlainCollaborativeTextEditor
-          controller={undo}
-          target={{ root: "elements", id }}
-          ariaLabel="编辑便签"
-          maxCodePoints={TEXT_LIMITS.sticky.soft}
-          className={`note-text note-editor ${font.className}`}
-          onExit={onExit}
-          onLimit={onLimit}
-        />
+      {sticky ? (
+        body
       ) : (
-        <div className={`note-text ${font.className}`}>{text}</div>
+        <div className="shape-body">
+          {body}
+          {!editing && (
+            <span
+              ref={overflow}
+              className="shape-overflow"
+              role="img"
+              aria-label="正文有未显示内容"
+              hidden
+            >
+              …
+            </span>
+          )}
+        </div>
       )}
-      {authorName && <span className="note-author">{authorName}</span>}
+      {sticky && authorName && (
+        <span className="note-author">{authorName}</span>
+      )}
       {selected &&
         !editing &&
         canEdit &&
-        corners.map(({ corner, label }) => (
+        corners.map(({ corner, label: cornerLabel }) => (
           <button
             key={corner}
             type="button"
             className={`object-handle object-handle-${corner}`}
-            aria-label={`缩放便签${label}`}
+            aria-label={`缩放${label}${cornerLabel}`}
             onPointerDown={(event) => {
-              event.stopPropagation();
               onPress(id, event, corner);
             }}
           />
@@ -134,8 +175,8 @@ const StickyNote = memo(function StickyNote({
   );
 });
 
-interface ElementsLayerProps extends NoteEvents {
-  notes: readonly NormalizedElement[];
+interface ElementsLayerProps extends ElementEvents {
+  elements: readonly NormalizedElement[];
   selectedId: string | undefined;
   arrowStart: string | undefined;
   editingId: string | undefined;
@@ -145,7 +186,7 @@ interface ElementsLayerProps extends NoteEvents {
 }
 
 export function ElementsLayer({
-  notes,
+  elements,
   selectedId,
   arrowStart,
   editingId,
@@ -156,15 +197,15 @@ export function ElementsLayer({
 }: ElementsLayerProps) {
   return (
     <div className="world-layer-pane layer-elements">
-      {notes.map((note) => (
-        <StickyNote
-          key={note.id}
-          {...note}
+      {elements.map((element) => (
+        <CanvasElement
+          key={element.id}
+          {...element}
           {...events}
-          remoteSelection={remoteSelections.get(note.id)}
-          selected={selectedId === note.id}
-          linking={arrowStart === note.id}
-          editing={editingId === note.id}
+          remoteSelection={remoteSelections.get(element.id)}
+          selected={selectedId === element.id}
+          linking={arrowStart === element.id}
+          editing={canEdit && editingId === element.id}
           canEdit={canEdit}
           undo={undo}
         />

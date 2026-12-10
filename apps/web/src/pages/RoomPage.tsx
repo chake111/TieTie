@@ -8,14 +8,20 @@ import {
   normalizeTitle,
   UNTITLED_BOARD,
   type NormalizedRoom,
-  type StickyColor,
+  type FontSize,
+  type ShapeColor,
   type ZoneColor,
 } from "@tietie/shared";
 import { CanvasStage } from "../canvas/CanvasStage";
-import { changeObjectColor, deleteSelection } from "../canvas/actions";
+import {
+  changeElementFontSize,
+  changeObjectColor,
+  deleteSelection,
+} from "../canvas/actions";
 import { BottomToolbar } from "../components/BottomToolbar";
 import {
   QuickActionBar,
+  SHAPE_SWATCHES,
   STICKY_SWATCHES,
   ZONE_SWATCHES,
 } from "../components/QuickActionBar";
@@ -191,7 +197,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const deletable = Boolean(
     status?.hasLoadedSnapshot && status.state !== "REJECTED",
   );
-  const note =
+  const element =
     selected?.kind === "element"
       ? room?.view.elements.get(selected.id)
       : undefined;
@@ -210,9 +216,14 @@ export function RoomPage({ roomId }: { roomId: string }) {
     }
   }
 
-  function updateColor(color: StickyColor): void {
-    if (room && note && editable)
-      changeObjectColor(room.doc, room.undo, "elements", note.id, color);
+  function updateColor(color: ShapeColor): void {
+    if (room && element && editable)
+      changeObjectColor(room.doc, room.undo, "elements", element.id, color);
+  }
+
+  function updateFontSize(size: FontSize): void {
+    if (room && element && editable)
+      changeElementFontSize(room.doc, room.undo, element.id, size);
   }
 
   function updateZoneColor(color: ZoneColor): void {
@@ -276,11 +287,14 @@ export function RoomPage({ roomId }: { roomId: string }) {
           onRedo={() => room.undo.redo()}
         />
       )}
-      {note?.type === "sticky" && !editing && (
+      {element && !editing && (
         <QuickActionBar
-          label="便签操作"
-          swatches={STICKY_SWATCHES}
-          color={note.color}
+          label={element.type === "sticky" ? "便签操作" : "图形操作"}
+          swatches={
+            element.type === "sticky" ? STICKY_SWATCHES : SHAPE_SWATCHES
+          }
+          color={element.color}
+          font={{ size: element.fontSize, onChange: updateFontSize }}
           onColor={updateColor}
           onDelete={removeSelection}
           canEdit={editable}

@@ -5,6 +5,8 @@ const tools = [
   { id: "select", label: "选择", key: "V", icon: "↖" },
   { id: "hand", label: "抓手", key: "H", icon: "✋" },
   { id: "note", label: "便签", key: "N", icon: "▣" },
+  { id: "rect", label: "矩形", key: "R", icon: "□" },
+  { id: "circle", label: "圆形", key: "O", icon: "○" },
   { id: "zone", label: "分区", key: "F", icon: "▭" },
   { id: "arrow", label: "连线", key: "L", icon: "↗" },
 ] as const satisfies readonly {

@@ -7,7 +7,9 @@ import {
   OBJECT_SIZES,
   WORLD_MAX,
   WORLD_MIN,
-  type StickyColor,
+  type ElementType,
+  type FontSize,
+  type ShapeColor,
   type ZoneColor,
 } from "@tietie/shared";
 import { newEntityId, type Identity } from "../store/identity-store";
@@ -25,6 +27,7 @@ export interface Box extends Point {
 }
 
 export type ObjectRoot = "elements" | "zones";
+export type ObjectShape = ElementType | "zone";
 export type Corner = "nw" | "ne" | "sw" | "se";
 export const corners = [
   { corner: "nw", label: "左上角" },
@@ -47,21 +50,55 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+export function resizeObject(
+  box: Box,
+  dx: number,
+  dy: number,
+  corner: Corner,
+  shape: ObjectShape,
+): Box {
+  const left = corner.endsWith("w");
+  const top = corner.startsWith("n");
+  // eslint-disable-next-line security/detect-object-injection -- shape is a fixed geometry token.
+  const limits = OBJECT_SIZES[shape];
+  const {
+    min: [minW, minH],
+    max: [maxW, maxH],
+  } = limits;
+  const horizontal = left ? -dx : dx;
+  const vertical = top ? -dy : dy;
+  const diameterDelta = Math.abs(dx) >= Math.abs(dy) ? horizontal : vertical;
+  const w = clamp(
+    box.w + (shape === "circle" ? diameterDelta : horizontal),
+    minW,
+    maxW,
+  );
+  const h = shape === "circle" ? w : clamp(box.h + vertical, minH, maxH);
+  return {
+    x: clamp(left ? box.x + box.w - w : box.x, WORLD_MIN, WORLD_MAX),
+    y: clamp(top ? box.y + box.h - h : box.y, WORLD_MIN, WORLD_MAX),
+    w,
+    h,
+  };
+}
+
 export function roomHasSpace(doc: Y.Doc, limit: number): boolean {
   return countRoomObjects(normalizeRoom(getRoomRoots(doc))) < limit;
 }
 
-export function addNote(
+export function addElement(
   doc: Y.Doc,
   undo: UndoController,
   point: Point,
   author: Identity,
   limit: number,
+  type: ElementType = "sticky",
 ): string | undefined {
   const roots = getRoomRoots(doc);
   const view = normalizeRoom(roots);
   if (countRoomObjects(view) >= limit) return undefined;
-  const [w, h] = OBJECT_SIZES.sticky.default;
+  // eslint-disable-next-line security/detect-object-injection -- type is a fixed element token.
+  const [w, h] = OBJECT_SIZES[type].default;
   const id = newEntityId();
   let maxZ = 0;
   for (const element of view.elements.values())
@@ -72,12 +109,15 @@ export function addNote(
       new Y.Map<unknown>(
         Object.entries({
           id,
-          type: "sticky",
+          type,
           x: clamp(point.x, WORLD_MIN, WORLD_MAX),
           y: clamp(point.y, WORLD_MIN, WORLD_MAX),
           w,
           h,
-          color: DEFAULT_TOKENS.stickyColor,
+          color:
+            type === "sticky"
+              ? DEFAULT_TOKENS.stickyColor
+              : DEFAULT_TOKENS.shapeColor,
           fontSize: DEFAULT_TOKENS.fontSize,
           zIndex: maxZ + 1,
           authorId: author.clientId,
@@ -184,13 +224,25 @@ export function changeObjectColor(
   undo: UndoController,
   root: ObjectRoot,
   id: string,
-  color: StickyColor | ZoneColor,
+  color: ShapeColor | ZoneColor,
 ): void {
   const roots = getRoomRoots(doc);
   // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
   const object = roots[root].get(id);
   if (object && object.get("color") !== color)
     undo.performCanvasAction(() => object.set("color", color));
+}
+
+export function changeElementFontSize(
+  doc: Y.Doc,
+  undo: UndoController,
+  id: string,
+  size: FontSize,
+): void {
+  const element = getRoomRoots(doc).elements.get(id);
+  if (element && element.get("fontSize") !== size) {
+    undo.performCanvasAction(() => element.set("fontSize", size));
+  }
 }
 
 export function deleteSelection(

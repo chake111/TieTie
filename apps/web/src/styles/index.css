@@ -259,6 +259,8 @@ a {
   cursor: grabbing;
 }
 .tool-note,
+.tool-rect,
+.tool-circle,
 .tool-zone,
 .tool-arrow {
   cursor: crosshair;
@@ -399,6 +401,61 @@ a {
 .sticky-note.is-link-source {
   outline: 2px dashed var(--accent);
 }
+.canvas-shape {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 16px;
+  background: var(--card-fill);
+  color: var(--text-body);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.shape-circle,
+.shape-circle .remote-selection {
+  border-radius: 50%;
+}
+.canvas-shape.is-selected {
+  outline: 2px solid var(--accent);
+}
+.shape-body {
+  position: absolute;
+  inset: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.shape-circle .shape-body {
+  inset: 15%;
+}
+.shape-text {
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.shape-editor {
+  min-height: 1.5em;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  cursor: text;
+  user-select: text;
+  outline: none;
+}
+.shape-overflow {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  padding-inline: 5px;
+  border-radius: 4px;
+  background: var(--card-fill);
+  font-size: 13px;
+  line-height: 1;
+}
 .note-text {
   flex: 1;
   min-height: 1.5em;
@@ -528,6 +585,22 @@ a {
 .color-swatch[aria-pressed="true"] {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.font-controls {
+  display: flex;
+  gap: 2px;
+  padding-left: 4px;
+}
+.font-choice {
+  min-width: 25px;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-body);
+}
+.font-choice[aria-pressed="true"] {
+  background: var(--accent-ring);
 }
 .note-delete {
   min-height: 28px;

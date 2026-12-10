@@ -9,11 +9,11 @@ import {
 import { useStore } from "zustand";
 import * as Y from "yjs";
 import {
-  OBJECT_SIZES,
   selectVisibleArrows,
   VIEWPORT_ZOOM,
   WORLD_MAX,
   WORLD_MIN,
+  type ElementType,
   type NormalizedRoom,
 } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
@@ -22,20 +22,22 @@ import type { OnlineMember, RoomAwareness } from "../sync/awareness";
 import type { UndoController } from "../sync/undo-controller";
 import {
   addArrow,
-  addNote,
+  addElement,
   addZone,
   clamp,
   compareZOrder,
   deleteSelection,
+  resizeObject,
   roomHasSpace,
   updateObjectGeometry,
   type Box,
   type Corner,
   type ObjectRoot,
+  type ObjectShape,
   type Point,
 } from "./actions";
 import { ArrowsLayer } from "./layers/ArrowsLayer";
-import { ElementsLayer, paintNote } from "./layers/ElementsLayer";
+import { ElementsLayer, paintElement } from "./layers/ElementsLayer";
 import { paintZone, ZonesLayer } from "./layers/ZonesLayer";
 import { ViewportController } from "./ViewportController";
 import { CursorOverlay } from "./CursorOverlay";
@@ -49,6 +51,7 @@ type PanGesture = {
 type ObjectGesture = {
   kind: "move" | "resize";
   root: ObjectRoot;
+  shape: ObjectShape;
   pointerId: number;
   id: string;
   origin: Point;
@@ -77,35 +80,14 @@ const keys = new Map<string, Tool>([
   ["v", "select"],
   ["h", "hand"],
   ["n", "note"],
+  ["r", "rect"],
+  ["o", "circle"],
   ["f", "zone"],
   ["l", "arrow"],
 ]);
 
 function pointAt(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY };
-}
-
-function resize(
-  box: Box,
-  dx: number,
-  dy: number,
-  corner: Corner,
-  limits: typeof OBJECT_SIZES.sticky | typeof OBJECT_SIZES.zone,
-): Box {
-  const left = corner.endsWith("w");
-  const top = corner.startsWith("n");
-  const {
-    min: [minW, minH],
-    max: [maxW, maxH],
-  } = limits;
-  const w = clamp(box.w + (left ? -dx : dx), minW, maxW);
-  const h = clamp(box.h + (top ? -dy : dy), minH, maxH);
-  return {
-    x: clamp(left ? box.x + box.w - w : box.x, WORLD_MIN, WORLD_MAX),
-    y: clamp(top ? box.y + box.h - h : box.y, WORLD_MIN, WORLD_MAX),
-    w,
-    h,
-  };
 }
 
 export function CanvasStage({
@@ -148,11 +130,8 @@ export function CanvasStage({
     return owners;
   }, [members]);
 
-  const notes = useMemo(
-    () =>
-      [...view.elements.values()]
-        .filter(({ type }) => type === "sticky")
-        .sort(compareZOrder),
+  const elements = useMemo(
+    () => [...view.elements.values()].sort(compareZOrder),
     [view.elements],
   );
   const zones = useMemo(
@@ -327,17 +306,31 @@ export function CanvasStage({
       return;
     }
     if (event.button !== 0 || event.target !== event.currentTarget) return;
-    if ((state.tool === "note" || state.tool === "zone") && canEdit) {
+    if (
+      canEdit &&
+      (state.tool === "note" ||
+        state.tool === "rect" ||
+        state.tool === "circle" ||
+        state.tool === "zone")
+    ) {
       const point = viewport.screenToWorld(pointAt(event));
-      const isZone = state.tool === "zone";
-      const id = isZone
-        ? addZone(doc, undo, point, objectLimit)
-        : addNote(doc, undo, point, identity, objectLimit);
+      const tool = state.tool;
+      const id =
+        tool === "zone"
+          ? addZone(doc, undo, point, objectLimit)
+          : addElement(
+              doc,
+              undo,
+              point,
+              identity,
+              objectLimit,
+              tool === "note" ? "sticky" : tool,
+            );
       if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
       else
         ui.setState({
           tool: "select",
-          selected: { kind: isZone ? "zone" : "element", id },
+          selected: { kind: tool === "zone" ? "zone" : "element", id },
         });
     } else {
       ui.setState({ selected: undefined, arrowStart: undefined });
@@ -348,7 +341,7 @@ export function CanvasStage({
     (
       root: ObjectRoot,
       id: string,
-      box: Box | undefined,
+      box: (Box & { type?: ElementType }) | undefined,
       event: PointerEvent,
       corner?: Corner,
     ) => {
@@ -362,6 +355,7 @@ export function CanvasStage({
       gestureRef.current = {
         kind: corner ? "resize" : "move",
         root,
+        shape: box.type ?? "zone",
         id,
         pointerId: event.pointerId,
         origin: pointAt(event),
@@ -375,7 +369,7 @@ export function CanvasStage({
     [canEdit, ui],
   );
 
-  const onNotePress = useCallback(
+  const onElementPress = useCallback(
     (id: string, event: PointerEvent<HTMLElement>, corner?: Corner) => {
       if (event.button !== 0 || spacePressed.current || gestureRef.current)
         return;
@@ -384,7 +378,7 @@ export function CanvasStage({
       event.stopPropagation();
 
       if (state.tool === "arrow") {
-        if (!canEdit) return;
+        if (!canEdit || view.elements.get(id)?.type !== "sticky") return;
         if (!state.arrowStart) {
           ui.setState({ arrowStart: id, selected: { kind: "element", id } });
           return;
@@ -438,7 +432,7 @@ export function CanvasStage({
       return;
     }
     const node = nodes.current.get(gesture.id);
-    if (node) paintNote(node, box);
+    if (node) paintElement(node, box, gesture.shape === "sticky");
     redrawArrows.current?.(gesture.id);
   }
 
@@ -464,12 +458,12 @@ export function CanvasStage({
     }
     const original = gesture.original;
     gesture.current = gesture.corner
-      ? resize(
+      ? resizeObject(
           original,
           dx / gesture.zoom,
           dy / gesture.zoom,
           gesture.corner,
-          gesture.root === "zones" ? OBJECT_SIZES.zone : OBJECT_SIZES.sticky,
+          gesture.shape,
         )
       : {
           ...original,
@@ -503,7 +497,7 @@ export function CanvasStage({
     }
   }
 
-  const editNote = useCallback(
+  const editElement = useCallback(
     (id: string) => {
       if (ui.getState().tool === "select") {
         ui.setState({
@@ -530,7 +524,13 @@ export function CanvasStage({
     [ui],
   );
   const reportLimit = useCallback(
-    () => ui.setState({ toast: "便签正文最多 2000 个字符" }),
+    (type: ElementType) =>
+      ui.setState({
+        toast:
+          type === "sticky"
+            ? "便签正文最多 2000 个字符"
+            : "图形正文最多 200 个字符",
+      }),
     [ui],
   );
   const reportZoneLimit = useCallback(
@@ -577,7 +577,7 @@ export function CanvasStage({
             }}
           />
           <ElementsLayer
-            notes={notes}
+            elements={elements}
             selectedId={selected?.kind === "element" ? selected.id : undefined}
             arrowStart={arrowStart}
             editingId={editing?.root === "elements" ? editing.id : undefined}
@@ -585,8 +585,8 @@ export function CanvasStage({
             remoteSelections={remoteSelections}
             undo={undo}
             onRegister={registerNote}
-            onPress={onNotePress}
-            onEdit={editNote}
+            onPress={onElementPress}
+            onEdit={editElement}
             onExit={finishEdit}
             onLimit={reportLimit}
           />
@@ -613,7 +613,7 @@ export function CanvasStage({
           onClick={() =>
             viewportRef.current?.fit([
               ...zones,
-              ...notes.flatMap(({ id }) => boxFor(id) ?? []),
+              ...elements.flatMap(({ id }) => boxFor(id) ?? []),
             ])
           }
         >

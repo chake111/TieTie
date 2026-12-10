@@ -1,24 +1,34 @@
 import {
   CARD_TONES,
-  STICKY_COLORS,
   ZONE_TONES,
+  type FontSize,
+  type ShapeColor,
   type ZoneColor,
 } from "@tietie/shared";
 
-export const STICKY_SWATCHES = STICKY_COLORS.map((id) => ({
-  id,
-  // eslint-disable-next-line security/detect-object-injection -- id is from the static sticky palette.
-  ...CARD_TONES[id],
+export const SHAPE_SWATCHES = Object.entries(CARD_TONES).map(([id, tone]) => ({
+  id: id as ShapeColor,
+  ...tone,
 }));
+export const STICKY_SWATCHES = SHAPE_SWATCHES.filter(
+  ({ id }) => id !== "white",
+);
 export const ZONE_SWATCHES = Object.entries(ZONE_TONES).map(([id, tone]) => ({
   id: id as ZoneColor,
   ...tone,
 }));
 
+const fontChoices = [
+  { size: "sm", label: "小字号", className: "fs-sm" },
+  { size: "md", label: "中字号", className: "fs-md" },
+  { size: "lg", label: "大字号", className: "fs-lg" },
+] as const;
+
 export function QuickActionBar<Color extends string>({
   label,
   swatches,
   color,
+  font,
   onColor,
   onDelete,
   canEdit,
@@ -27,6 +37,7 @@ export function QuickActionBar<Color extends string>({
   label: string;
   swatches: readonly { id: Color; label: string; className: string }[];
   color: string;
+  font?: { size: FontSize; onChange(size: FontSize): void };
   onColor(value: Color): void;
   onDelete(): void;
   canEdit: boolean;
@@ -46,6 +57,24 @@ export function QuickActionBar<Color extends string>({
           onClick={() => onColor(tone.id)}
         />
       ))}
+      {font && (
+        <div className="font-controls" role="group" aria-label="正文字号">
+          {fontChoices.map(({ size, label, className }) => (
+            <button
+              key={size}
+              type="button"
+              className={`font-choice ${className}`}
+              aria-label={label}
+              title={label}
+              aria-pressed={font.size === size}
+              disabled={!canEdit}
+              onClick={() => font.onChange(size)}
+            >
+              字
+            </button>
+          ))}
+        </div>
+      )}
       <span className="tool-divider" aria-hidden="true" />
       <button
         type="button"
