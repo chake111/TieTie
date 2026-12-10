@@ -11,6 +11,7 @@ const tools = [
   { id: "zone", label: "分区", key: "F", icon: "▭" },
   { id: "arrow", label: "连线", key: "L", icon: "↗" },
   { id: "pen", label: "画笔", key: "P", icon: "✎" },
+  { id: "comment", label: "批注", key: "C", icon: "▤" },
 ] as const satisfies readonly {
   id: Tool;
   label: string;

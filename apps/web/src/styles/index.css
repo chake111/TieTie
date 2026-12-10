@@ -262,6 +262,7 @@ a {
 .tool-rect,
 .tool-circle,
 .tool-pen,
+.tool-comment,
 .tool-zone,
 .tool-arrow {
   cursor: crosshair;
@@ -294,6 +295,107 @@ a {
 }
 .layer-comments {
   z-index: 60;
+}
+.canvas-comment {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 248px;
+  border: 1px solid var(--glass-border);
+  border-radius: 16px 16px 16px 4px;
+  background: white;
+  color: var(--text-primary);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+  pointer-events: auto;
+}
+.canvas-comment.is-selected {
+  outline: 2px solid var(--accent);
+}
+.canvas-comment.is-collapsed {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+.comment-pin {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: white;
+  color: inherit;
+  cursor: pointer;
+}
+.comment-avatar {
+  display: inline-grid;
+  flex: 0 0 25px;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--peer-color) 27%, white);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 650;
+}
+.comment-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px 4px;
+}
+.tool-select .comment-heading {
+  cursor: move;
+}
+.comment-author {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 650;
+}
+.comment-body {
+  margin: 0 9px 9px;
+  padding: 5px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.comment-mention {
+  color: #4338ca;
+  font-weight: 650;
+}
+.comment-editor {
+  min-height: 36px;
+  overscroll-behavior: contain;
+  outline: 1px solid var(--accent);
+  border-radius: 6px;
+  cursor: text;
+  user-select: text;
+}
+.comment-draft {
+  padding: 10px;
+}
+.comment-draft textarea {
+  display: block;
+  width: 100%;
+  min-height: 82px;
+  margin: 0 0 8px;
+  border: 1px solid var(--glass-border);
+  resize: vertical;
+}
+.comment-draft-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .layer-awareness {
   z-index: 70;

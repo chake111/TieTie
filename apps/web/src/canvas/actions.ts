@@ -5,6 +5,8 @@ import {
   getRoomRoots,
   normalizeRoom,
   OBJECT_SIZES,
+  TEXT_LIMITS,
+  truncateCodePoints,
   WORLD_MAX,
   WORLD_MIN,
   type ElementType,
@@ -231,6 +233,38 @@ export function addStroke(
   return id;
 }
 
+export function addComment(
+  doc: Y.Doc,
+  undo: UndoController,
+  point: Point,
+  body: string,
+  author: Identity,
+  limit: number,
+): string | undefined {
+  const text = truncateCodePoints(body, TEXT_LIMITS.comment.soft);
+  if (!text.trim() || !roomHasSpace(doc, limit)) return;
+  const { comments } = getRoomRoots(doc);
+  const id = newEntityId();
+  undo.performCanvasAction(() =>
+    comments.set(
+      id,
+      new Y.Map<unknown>(
+        Object.entries({
+          id,
+          x: clamp(point.x, WORLD_MIN, WORLD_MAX),
+          y: clamp(point.y, WORLD_MIN, WORLD_MAX),
+          authorId: author.clientId,
+          authorName: author.nickname,
+          avatarColor: author.color,
+          createdAt: Date.now(),
+          text: new Y.Text(text),
+        }),
+      ),
+    ),
+  );
+  return id;
+}
+
 export function updateObjectGeometry(
   doc: Y.Doc,
   undo: UndoController,
@@ -254,10 +288,10 @@ export function moveObjects(
   undo: UndoController,
   positions: ReadonlyMap<string, Point>,
 ): void {
-  const { elements, strokes } = getRoomRoots(doc);
+  const { elements, strokes, comments } = getRoomRoots(doc);
   undo.performCanvasAction(() => {
     for (const [id, { x, y }] of positions) {
-      const object = elements.get(id) ?? strokes.get(id);
+      const object = elements.get(id) ?? strokes.get(id) ?? comments.get(id);
       if (!object) continue;
       if (object.get("x") !== x) object.set("x", x);
       if (object.get("y") !== y) object.set("y", y);
@@ -310,7 +344,7 @@ export function deleteSelection(
   undo: UndoController,
   selected: Selection,
 ): void {
-  const { elements, arrows, strokes, zones } = getRoomRoots(doc);
+  const { elements, arrows, comments, strokes, zones } = getRoomRoots(doc);
   if (selected.kind === "zone") {
     if (zones.has(selected.id))
       undo.performCanvasAction(() => zones.delete(selected.id));
@@ -319,10 +353,12 @@ export function deleteSelection(
   if (selected.kind === "objects") {
     const removed = new Set([...selected.ids].filter((id) => elements.has(id)));
     const ink = [...selected.ids].filter((id) => strokes.has(id));
-    if (!removed.size && !ink.length) return;
+    const annotations = [...selected.ids].filter((id) => comments.has(id));
+    if (!removed.size && !ink.length && !annotations.length) return;
     undo.performCanvasAction(() => {
       for (const id of removed) elements.delete(id);
       for (const id of ink) strokes.delete(id);
+      for (const id of annotations) comments.delete(id);
       for (const [id, arrow] of arrows) {
         if (!(arrow instanceof Y.Map)) continue;
         const from = arrow.get("fromId");

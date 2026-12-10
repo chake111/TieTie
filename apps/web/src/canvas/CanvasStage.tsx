@@ -28,6 +28,7 @@ import type { OnlineMember, RoomAwareness } from "../sync/awareness";
 import type { UndoController } from "../sync/undo-controller";
 import {
   addArrow,
+  addComment,
   addElement,
   addStroke,
   addZone,
@@ -47,6 +48,7 @@ import {
 import { ArrowsLayer, type RedrawArrows } from "./layers/ArrowsLayer";
 import type { ArrowEndpoint } from "./arrow-geometry";
 import { ElementsLayer, paintElement } from "./layers/ElementsLayer";
+import { CommentsLayer } from "./layers/CommentsLayer";
 import { paintZone, ZonesLayer } from "./layers/ZonesLayer";
 import { ViewportController } from "./ViewportController";
 import { CursorOverlay } from "./CursorOverlay";
@@ -122,6 +124,7 @@ const keys = new Map<string, Tool>([
   ["f", "zone"],
   ["l", "arrow"],
   ["p", "pen"],
+  ["c", "comment"],
 ]);
 
 function pointAt(event: Pick<PointerEvent, "clientX" | "clientY">): Point {
@@ -161,10 +164,13 @@ export function CanvasStage({
   const nodes = useRef(new Map<string, HTMLElement>());
   const zoneNodes = useRef(new Map<string, HTMLElement>());
   const strokeNodes = useRef(new Map<string, SVGGElement>());
+  const commentNodes = useRef(new Map<string, HTMLElement>());
   const ids = useRef(new WeakMap<Element, string>());
   const observer = useRef<ResizeObserver | undefined>(undefined);
   const tool = useStore(ui, (state) => state.tool);
   const penColor = useStore(ui, (state) => state.penColor);
+  const commentDraft = useStore(ui, (state) => state.commentDraft);
+  const collapsedIds = useStore(ui, (state) => state.collapsedCommentIds);
   const selected = useStore(ui, (state) => state.selected);
   const arrowStart = useStore(ui, (state) => state.arrowStart);
   const editing = useStore(ui, (state) => state.editing);
@@ -193,8 +199,21 @@ export function CanvasStage({
     [view.strokes],
   );
   const selectableIds = useMemo(
-    () => [...view.elements.keys(), ...view.strokes.keys()],
-    [view.elements, view.strokes],
+    () => [
+      ...view.elements.keys(),
+      ...view.strokes.keys(),
+      ...view.comments.keys(),
+    ],
+    [view.comments, view.elements, view.strokes],
+  );
+  const comments = useMemo(
+    () =>
+      [...view.comments.values()].sort(
+        (left, right) =>
+          left.createdAt - right.createdAt ||
+          (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+      ),
+    [view.comments],
   );
   const zones = useMemo(
     () => [...view.zones.values()].sort(compareZOrder),
@@ -273,6 +292,18 @@ export function CanvasStage({
     if (node) strokeNodes.current.set(id, node);
     else strokeNodes.current.delete(id);
   }, []);
+  const registerComment = useCallback(
+    (id: string, node: HTMLElement | null) => {
+      if (node) commentNodes.current.set(id, node);
+      else commentNodes.current.delete(id);
+    },
+    [],
+  );
+
+  function commentBox({ id, x, y }: Point & { id: string }): Box {
+    const node = commentNodes.current.get(id);
+    return { x, y, w: node?.offsetWidth ?? 0, h: node?.offsetHeight ?? 0 };
+  }
 
   const boxFor = useCallback(
     (id: string): ArrowEndpoint | undefined => {
@@ -344,6 +375,7 @@ export function CanvasStage({
           selected: undefined,
           arrowStart: undefined,
           editing: undefined,
+          commentDraft: undefined,
         });
         return;
       }
@@ -414,6 +446,19 @@ export function CanvasStage({
         `translate(${pen.origin.x} ${pen.origin.y})`,
       );
       ui.setState({ selected: undefined });
+      return;
+    }
+    if (event.button === 0 && state.tool === "comment" && canEdit) {
+      if (!roomHasSpace(doc, objectLimit)) {
+        ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+        return;
+      }
+      event.preventDefault();
+      ui.setState({
+        tool: "select",
+        selected: undefined,
+        commentDraft: viewport.screenToWorld(pointAt(event)),
+      });
       return;
     }
     if (event.button !== 0 || event.target !== event.currentTarget) return;
@@ -498,7 +543,10 @@ export function CanvasStage({
       if (!canEdit || !viewport) return;
       const original = new Map<string, Point>();
       for (const id of ids) {
-        const object = view.elements.get(id) ?? view.strokes.get(id);
+        const object =
+          view.elements.get(id) ??
+          view.strokes.get(id) ??
+          view.comments.get(id);
         if (object) original.set(id, { x: object.x, y: object.y });
       }
       gestureRef.current = {
@@ -512,7 +560,7 @@ export function CanvasStage({
         current: new Map(original),
       };
     },
-    [canEdit, view.elements, view.strokes],
+    [canEdit, view.comments, view.elements, view.strokes],
   );
 
   const onElementPress = useCallback(
@@ -600,10 +648,7 @@ export function CanvasStage({
     else ui.setState({ selected: selectObjects([id]) });
   }
 
-  function onStrokePress(
-    id: string,
-    event: PointerEvent<SVGPathElement>,
-  ): void {
+  function onFreeObjectPress(id: string, event: PointerEvent): void {
     const state = ui.getState();
     if (
       event.button !== 0 ||
@@ -640,7 +685,7 @@ export function CanvasStage({
     affected: ReadonlySet<string>,
   ): void {
     for (const [id, { x, y }] of positions) {
-      const node = nodes.current.get(id);
+      const node = nodes.current.get(id) ?? commentNodes.current.get(id);
       if (node) node.style.transform = `translate(${x}px, ${y}px)`;
       else
         strokeNodes.current
@@ -777,6 +822,9 @@ export function CanvasStage({
         for (const stroke of strokes) {
           if (intersects(selection, strokeBounds(stroke))) hit.push(stroke.id);
         }
+        for (const comment of comments) {
+          if (intersects(selection, commentBox(comment))) hit.push(comment.id);
+        }
         ui.setState({ selected: selectObjects(hit) });
       }
       return;
@@ -788,7 +836,10 @@ export function CanvasStage({
       } else {
         const restored = new Map<string, Point>();
         for (const id of gesture.ids) {
-          const object = view.elements.get(id) ?? view.strokes.get(id);
+          const object =
+            view.elements.get(id) ??
+            view.strokes.get(id) ??
+            view.comments.get(id);
           if (object) restored.set(id, object);
         }
         paintGroup(restored, gesture.ids);
@@ -852,6 +903,43 @@ export function CanvasStage({
     () => ui.setState({ toast: "连线标签最多 100 个字符" }),
     [ui],
   );
+  const reportCommentLimit = useCallback(
+    () => ui.setState({ toast: "批注正文最多 2000 个字符" }),
+    [ui],
+  );
+  const editComment = useCallback(
+    (id: string) => {
+      if (ui.getState().tool === "select") {
+        ui.setState({
+          selected: selectObjects([id]),
+          editing: { root: "comments", id },
+        });
+      }
+    },
+    [ui],
+  );
+  const toggleComment = useCallback(
+    (id: string) => {
+      const next = new Set(ui.getState().collapsedCommentIds);
+      if (!next.delete(id)) next.add(id);
+      ui.setState({ collapsedCommentIds: next });
+    },
+    [ui],
+  );
+  const removeComment = useCallback(
+    (id: string) => {
+      if (canDelete)
+        deleteSelection(doc, undo, { kind: "objects", ids: new Set([id]) });
+    },
+    [canDelete, doc, undo],
+  );
+  function commitDraft(text: string): void {
+    if (!canEdit || !commentDraft) return;
+    const id = addComment(doc, undo, commentDraft, text, identity, objectLimit);
+    if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+    else
+      ui.setState({ commentDraft: undefined, selected: selectObjects([id]) });
+  }
 
   return (
     <section className="canvas-workspace">
@@ -893,7 +981,7 @@ export function CanvasStage({
               penColor,
               previewRef: penPreview,
               registerStroke,
-              onStrokePress,
+              onStrokePress: onFreeObjectPress,
               onStrokeSelect,
             }}
             editingArrow={
@@ -935,7 +1023,28 @@ export function CanvasStage({
             onExit={finishEdit}
             onLimit={reportLimit}
           />
-          <div className="world-layer-pane layer-comments" />
+          <CommentsLayer
+            comments={comments}
+            draft={commentDraft}
+            collapsedIds={collapsedIds}
+            selectedIds={
+              selected?.kind === "objects" ? selected.ids : undefined
+            }
+            editingId={editing?.root === "comments" ? editing.id : undefined}
+            canEdit={canEdit}
+            canDelete={canDelete}
+            undo={undo}
+            remoteSelections={remoteSelections}
+            register={registerComment}
+            onPress={onFreeObjectPress}
+            onEdit={editComment}
+            onDelete={removeComment}
+            onToggle={toggleComment}
+            onExit={finishEdit}
+            onLimit={reportCommentLimit}
+            onDraftCommit={commitDraft}
+            onDraftCancel={() => ui.setState({ commentDraft: undefined })}
+          />
           <div className="world-layer-pane layer-awareness" aria-hidden="true">
             <div ref={cursorsRef} className="world-layer-pane" />
             <div ref={marqueeRef} className="selection-marquee" hidden />
@@ -958,6 +1067,7 @@ export function CanvasStage({
               ...zones,
               ...elements.flatMap(({ id }) => boxFor(id) ?? []),
               ...strokes.map(strokeBounds),
+              ...comments.map(commentBox),
             ])
           }
         >

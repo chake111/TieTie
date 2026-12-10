@@ -79,7 +79,7 @@ export class ViewportController {
   #wheel = (event: WheelEvent): void => {
     if (
       event.target instanceof Element &&
-      event.target.closest(".shape-editor")
+      event.target.closest(".shape-editor, .comment-editor")
     )
       return;
     event.preventDefault();

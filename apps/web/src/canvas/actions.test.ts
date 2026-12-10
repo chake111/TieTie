@@ -10,6 +10,7 @@ import {
 import { UndoController } from "../sync/undo-controller";
 import {
   addArrow,
+  addComment,
   addElement,
   addZone,
   compareZOrder,
@@ -64,6 +65,39 @@ it("gates creation at 500 and retains concurrent additions until the merged coun
     rightUndo.destroy();
     left.destroy();
     right.destroy();
+  }
+});
+
+it("keeps empty comment drafts out of the document and records one action for a valid comment", () => {
+  const doc = initRoomDoc();
+  const undo = new UndoController(doc);
+  const author = {
+    clientId: "visitor",
+    nickname: "旅客",
+    color: "emerald",
+  } as const;
+  try {
+    expect(
+      addComment(doc, undo, { x: 0, y: 0 }, " \n\t", author, 500),
+    ).toBeUndefined();
+    expect(getRoomRoots(doc).comments.size).toBe(0);
+    expect(undo.undoCount).toBe(0);
+    const body = "字".repeat(1999) + "😀😀";
+    const id = addComment(doc, undo, { x: 15, y: 20 }, body, author, 500);
+    const view = normalizeRoom(getRoomRoots(doc));
+    expect(view.comments.get(id!)).toMatchObject({
+      text: "字".repeat(1999) + "😀",
+      authorName: "旅客",
+      avatarColor: "emerald",
+      x: 15,
+      y: 20,
+    });
+    expect(undo.undoCount).toBe(1);
+    undo.undo();
+    expect(getRoomRoots(doc).comments.size).toBe(0);
+  } finally {
+    undo.destroy();
+    doc.destroy();
   }
 });
 

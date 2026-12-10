@@ -4,7 +4,15 @@ import type { SyncStatus } from "../sync/sync-client";
 import type { TextTarget } from "../sync/undo-controller";
 
 export type Tool =
-  "select" | "hand" | "note" | "rect" | "circle" | "zone" | "arrow" | "pen";
+  | "select"
+  | "hand"
+  | "note"
+  | "rect"
+  | "circle"
+  | "zone"
+  | "arrow"
+  | "pen"
+  | "comment";
 export type Selection =
   | { kind: "objects"; ids: ReadonlySet<string> }
   | { kind: "zone" | "arrow"; id: string };
@@ -22,6 +30,8 @@ export interface Viewport {
 export interface RoomUi {
   tool: Tool;
   penColor: StrokeColor;
+  commentDraft: { x: number; y: number } | undefined;
+  collapsedCommentIds: ReadonlySet<string>;
   selected: Selection | undefined;
   arrowStart: string | undefined;
   editing: TextTarget | undefined;
@@ -34,6 +44,8 @@ export function createRoomUiStore() {
   return createStore<RoomUi>(() => ({
     tool: "select",
     penColor: DEFAULT_TOKENS.penColor,
+    commentDraft: undefined,
+    collapsedCommentIds: new Set<string>(),
     selected: undefined,
     arrowStart: undefined,
     editing: undefined,
