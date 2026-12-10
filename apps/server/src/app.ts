@@ -9,6 +9,7 @@ import { hashRoomFromRequestPath, hashRoomIdForLog } from "./logger.js";
 import { RoomManager } from "./rooms/room-manager.js";
 import { buildSecurityHeaders } from "./security/headers.js";
 import { SqliteRoomStore } from "./storage/sqlite-store.js";
+import { WsGateway } from "./ws/ws-gateway.js";
 
 export function createApp(
   config: ReturnType<typeof readConfig>,
@@ -28,9 +29,11 @@ export function createApp(
       code: "SQLITE_WRITE_FAILED",
     });
   });
+  const gateway = new WsGateway(app.server, rooms, config, clock, app.log);
   app.decorate("roomManager", rooms);
   app.addHook("preClose", async () => {
     rooms.beginShutdown();
+    await gateway.close();
   });
   app.addHook("onClose", async () => {
     rooms.close();
