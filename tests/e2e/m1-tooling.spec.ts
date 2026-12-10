@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/board";
 
 test("the built page and stylesheet load under the server CSP", async ({
   page,

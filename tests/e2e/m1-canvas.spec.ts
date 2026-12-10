@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { decodeFrame, FrameType } from "../../packages/shared/src/protocol";
+import { expect, test } from "./helpers/board";
 
 function watchErrors(page: Page) {
   const errors: string[] = [];
