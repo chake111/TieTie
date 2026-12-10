@@ -14,6 +14,7 @@ import { Brand } from "./Brand";
 
 interface TopBarProps {
   title: string;
+  expiry?: string;
   identity: Identity;
   members: readonly OnlineMember[];
   onNickname(value: string): void;
@@ -130,6 +131,7 @@ function Participants({
 
 export function TopBar({
   title,
+  expiry,
   identity,
   members,
   onNickname,
@@ -145,31 +147,38 @@ export function TopBar({
   return (
     <header className="room-topbar">
       <div className="room-heading">
-        <Brand />
+        <Brand returnHome />
         <span className="room-divider" aria-hidden="true" />
-        {editing && undo ? (
-          <PlainCollaborativeTextEditor
-            controller={undo}
-            target={{ root: "meta" }}
-            maxCodePoints={TEXT_LIMITS.title}
-            ariaLabel="编辑白板标题"
-            className="board-title board-title-editor"
-            multiline={false}
-            onExit={onExit}
-            onLimit={onLimit}
-          />
-        ) : (
-          <button
-            type="button"
-            className="board-title"
-            title={title}
-            aria-label="编辑白板标题"
-            onClick={onEdit}
-            disabled={!canEdit}
-          >
-            {title}
-          </button>
-        )}
+        <div className="room-title-group">
+          {editing && undo ? (
+            <PlainCollaborativeTextEditor
+              controller={undo}
+              target={{ root: "meta" }}
+              maxCodePoints={TEXT_LIMITS.title}
+              ariaLabel="编辑白板标题"
+              className="board-title board-title-editor"
+              multiline={false}
+              onExit={onExit}
+              onLimit={onLimit}
+            />
+          ) : (
+            <button
+              type="button"
+              className="board-title"
+              title={title}
+              aria-label="编辑白板标题"
+              onClick={onEdit}
+              disabled={!canEdit}
+            >
+              {title}
+            </button>
+          )}
+          {expiry && (
+            <small className="room-expiry" title={expiry}>
+              {expiry}
+            </small>
+          )}
+        </div>
       </div>
       <div className="room-topbar-actions">
         <Participants

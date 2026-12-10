@@ -39,6 +39,7 @@ import {
   identityStore,
   rememberRoom,
   renameIdentity,
+  updateRecentTitle,
 } from "../store/identity-store";
 import { createRoomUiStore, selectObjects } from "../store/ui-store";
 import { RoomAwareness, type OnlineMember } from "../sync/awareness";
@@ -52,6 +53,7 @@ import {
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
+import { roomExpiryText } from "./room-links";
 
 interface Room {
   doc: Y.Doc;
@@ -66,11 +68,18 @@ function roomSocketUrl(id: string): string {
   return url.toString();
 }
 
-export function RoomPage({ roomId }: { roomId: string }) {
+export function RoomPage({
+  roomId,
+  navigate,
+}: {
+  roomId: string;
+  navigate(path: string): void;
+}) {
   const [ui] = useState(createRoomUiStore);
   const [room, setRoom] = useState<Room>();
   const [error, setError] = useState<"missing" | "unavailable">();
   const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
+  const [expiry, setExpiry] = useState<string>();
   const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [presence, setPresence] = useState<RoomAwareness>();
@@ -85,6 +94,10 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const selected = useStore(ui, (state) => state.selected);
   const editing = useStore(ui, (state) => state.editing);
   const toast = useStore(ui, (state) => state.toast);
+  const loadedTitle = status?.hasLoadedSnapshot ? room?.view.title : undefined;
+  useEffect(() => {
+    if (loadedTitle !== undefined) updateRecentTitle(roomId, loadedTitle);
+  }, [loadedTitle, roomId]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -167,6 +180,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
         if (abort.signal.aborted) return;
         const title = normalizeTitle(info.title);
         setInitialTitle(title);
+        setExpiry(roomExpiryText(instance));
         rememberRoom(roomId, title);
         if (
           typeof instance.maxObjectsSoftCap === "number" &&
@@ -287,7 +301,14 @@ export function RoomPage({ roomId }: { roomId: string }) {
     },
     [editable, identity, objectLimit, room, ui],
   );
-  if (error) return <NotFoundPage unavailable={error === "unavailable"} />;
+  if (error)
+    return (
+      <NotFoundPage
+        roomId={roomId}
+        unavailable={error === "unavailable"}
+        navigate={navigate}
+      />
+    );
 
   const elementId =
     selected?.kind === "objects" && selected.ids.size === 1
@@ -351,6 +372,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
     <div className="room-page">
       <TopBar
         title={title}
+        expiry={expiry}
         identity={identity}
         members={members}
         onNickname={renameIdentity}

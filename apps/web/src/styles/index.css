@@ -143,6 +143,91 @@ a {
   color: #9f1239;
   font-size: 14px;
 }
+.home-card {
+  width: min(560px, calc(100% - 32px));
+  padding-block: 34px;
+}
+.join-room,
+.recent-rooms {
+  margin-top: 24px;
+  text-align: left;
+}
+.join-room label,
+.recent-rooms h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+.join-room-fields,
+.landing-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.landing-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+  margin: 20px 0;
+}
+.landing-actions > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.join-room-fields {
+  margin-top: 6px;
+}
+.join-room input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #d7d9e3;
+  border-radius: 8px;
+  color: var(--text-body);
+}
+.join-room-fields button {
+  white-space: nowrap;
+}
+.recent-rooms ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.recent-rooms li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--glass-border);
+}
+.recent-rooms li a {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.recent-rooms li a:hover strong {
+  text-decoration: underline;
+}
+.recent-rooms strong,
+.recent-room-id {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recent-room-id,
+.recent-rooms time,
+.recent-rooms p,
+.landing-card .landing-expiry {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.landing-card .landing-expiry {
+  margin: 22px 0 0;
+}
 
 .room-page {
   position: relative;
@@ -195,6 +280,19 @@ a {
 .board-title:not(:disabled):hover,
 .board-title-editor {
   background: #f1f5f9;
+}
+.room-title-group {
+  display: grid;
+  min-width: 0;
+}
+.room-expiry {
+  max-width: min(38vw, 400px);
+  overflow: hidden;
+  padding: 0 8px 3px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-size: 11px;
 }
 .board-title-editor {
   min-width: 110px;
@@ -787,6 +885,40 @@ a {
   background: transparent;
   font-size: 13px;
   white-space: nowrap;
+}
+.shortcuts-dialog {
+  width: min(440px, calc(100% - 28px));
+  max-height: 80dvh;
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  background: white;
+  padding: 18px 22px;
+  color: var(--text-primary);
+}
+.shortcuts-dialog::backdrop {
+  background: rgb(15 23 42 / 28%);
+}
+.shortcuts-dialog header,
+.shortcuts-dialog dl > div {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.shortcuts-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.shortcuts-dialog dl {
+  margin: 14px 0 0;
+}
+.shortcuts-dialog dl > div {
+  padding: 5px 0;
+  border-top: 1px solid var(--glass-border);
+  font-size: 13px;
+}
+.shortcuts-dialog dd {
+  margin: 0;
 }
 .bottom-toolbar button:not(:disabled):hover,
 .zoom-controls button:hover {

@@ -97,7 +97,8 @@ function readRecents(): RecentRoom[] {
         !("title" in value) ||
         !("visitedAt" in value) ||
         typeof value.visitedAt !== "number" ||
-        !Number.isFinite(value.visitedAt)
+        !Number.isFinite(value.visitedAt) ||
+        Math.abs(value.visitedAt) > 8.64e15
       )
         return [];
       return [
@@ -134,4 +135,28 @@ export function rememberRoom(roomId: string, title: string): void {
   ];
   identityStore.setState({ recentRooms });
   write(RECENTS_KEY, recentRooms);
+}
+
+export function forgetRoom(roomId: string): void {
+  const recentRooms = identityStore
+    .getState()
+    .recentRooms.filter((room) => room.roomId !== roomId);
+  identityStore.setState({ recentRooms });
+  write(RECENTS_KEY, recentRooms);
+}
+
+export function updateRecentTitle(roomId: string, title: string): void {
+  const { recentRooms } = identityStore.getState();
+  const normalized = normalizeTitle(title);
+  if (
+    !recentRooms.some(
+      (room) => room.roomId === roomId && room.title !== normalized,
+    )
+  )
+    return;
+  const next = recentRooms.map((room) =>
+    room.roomId === roomId ? { ...room, title: normalized } : room,
+  );
+  identityStore.setState({ recentRooms: next });
+  write(RECENTS_KEY, next);
 }

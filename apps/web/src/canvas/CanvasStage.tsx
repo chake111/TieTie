@@ -19,6 +19,7 @@ import {
   type StrokeColor,
 } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
+import { ShortcutsModal } from "../components/ShortcutsModal";
 import {
   selectObjects,
   type RoomUiStore,
@@ -348,7 +349,9 @@ export function CanvasStage({
       if (
         undo.isEditing ||
         (target instanceof HTMLElement &&
-          target.closest("input, textarea, [contenteditable='plaintext-only']"))
+          target.closest(
+            "dialog, input, textarea, [contenteditable='plaintext-only']",
+          ))
       )
         return;
       if (event.altKey) return;
@@ -1086,6 +1089,7 @@ export function CanvasStage({
         </div>
       </div>
       <div className="zoom-controls" role="group" aria-label="视口缩放">
+        <ShortcutsModal />
         <button
           type="button"
           aria-label="缩小"

@@ -33,6 +33,7 @@ export interface ComposeStack {
 
 export async function withCompose(
   use: (stack: ComposeStack) => Promise<void>,
+  { idleTtlDays }: { idleTtlDays?: number } = {},
 ): Promise<void> {
   const project = "tietie-e2e-" + randomUUID().slice(0, 8);
   const port = await localPort();
@@ -82,9 +83,11 @@ export async function withCompose(
   }
 
   try {
+    const ttl =
+      idleTtlDays === undefined ? "" : `ROOM_IDLE_TTL_DAYS=${idleTtlDays}\n`;
     // Override only the environment file of this disposable project.
     // eslint-disable-next-line security/detect-non-literal-fs-filename
-    await writeFile(appEnv, "DATA_DIR=/data/boards\n");
+    await writeFile(appEnv, "DATA_DIR=/data/boards\n" + ttl);
     await compose(
       ["up", "-d", "--build", "--wait", "--wait-timeout", "90"],
       130_000,
