@@ -259,6 +259,7 @@ a {
   cursor: grabbing;
 }
 .tool-note,
+.tool-zone,
 .tool-arrow {
   cursor: crosshair;
 }
@@ -293,6 +294,74 @@ a {
 }
 .layer-awareness {
   z-index: 70;
+}
+.canvas-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border: 1.5px solid var(--zone-border);
+  border-radius: 24px;
+  background: var(--zone-fill);
+}
+.canvas-zone.is-selected {
+  outline: 2px solid var(--accent);
+}
+.zone-title,
+.zone-edge,
+.canvas-zone .object-handle {
+  pointer-events: auto;
+}
+.zone-edge {
+  position: absolute;
+  cursor: inherit;
+}
+.zone-edge-top,
+.zone-edge-bottom {
+  left: 12px;
+  right: 12px;
+  height: 12px;
+}
+.zone-edge-top {
+  top: 0;
+}
+.zone-edge-bottom {
+  bottom: 0;
+}
+.zone-edge-left,
+.zone-edge-right {
+  top: 0;
+  bottom: 0;
+  width: 12px;
+}
+.zone-edge-left {
+  left: 0;
+}
+.zone-edge-right {
+  right: 0;
+}
+.zone-title {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  max-width: calc(100% - 28px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 6px 12px;
+  border: 1px solid var(--zone-border);
+  border-radius: 999px;
+  background: white;
+  color: var(--text-body);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: inherit;
+}
+.zone-title-editor {
+  min-width: 110px;
+  cursor: text;
+  user-select: text;
+  outline: 1px solid var(--accent);
 }
 .arrow-svg {
   width: 100%;
@@ -348,7 +417,7 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.note-handle {
+.object-handle {
   position: absolute;
   width: 10px;
   height: 10px;
@@ -357,22 +426,22 @@ a {
   border: 1px solid var(--accent);
   border-radius: 3px;
 }
-.note-handle-nw {
+.object-handle-nw {
   top: -5px;
   left: -5px;
   cursor: nwse-resize !important;
 }
-.note-handle-ne {
+.object-handle-ne {
   top: -5px;
   right: -5px;
   cursor: nesw-resize !important;
 }
-.note-handle-sw {
+.object-handle-sw {
   bottom: -5px;
   left: -5px;
   cursor: nesw-resize !important;
 }
-.note-handle-se {
+.object-handle-se {
   bottom: -5px;
   right: -5px;
   cursor: nwse-resize !important;
@@ -453,7 +522,7 @@ a {
   height: 21px;
   border-radius: 7px;
   border: 1px solid var(--glass-border);
-  background: var(--card-fill);
+  background: var(--card-fill, var(--zone-fill));
   margin: 0 3px;
 }
 .color-swatch[aria-pressed="true"] {

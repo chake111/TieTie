@@ -9,11 +9,16 @@ import {
   UNTITLED_BOARD,
   type NormalizedRoom,
   type StickyColor,
+  type ZoneColor,
 } from "@tietie/shared";
 import { CanvasStage } from "../canvas/CanvasStage";
-import { changeNoteColor, deleteSelection } from "../canvas/actions";
+import { changeObjectColor, deleteSelection } from "../canvas/actions";
 import { BottomToolbar } from "../components/BottomToolbar";
-import { QuickActionBar } from "../components/QuickActionBar";
+import {
+  QuickActionBar,
+  STICKY_SWATCHES,
+  ZONE_SWATCHES,
+} from "../components/QuickActionBar";
 import { StatusBanner } from "../components/StatusBanner";
 import { Toast } from "../components/Toast";
 import { TopBar } from "../components/TopBar";
@@ -190,6 +195,8 @@ export function RoomPage({ roomId }: { roomId: string }) {
     selected?.kind === "element"
       ? room?.view.elements.get(selected.id)
       : undefined;
+  const zone =
+    selected?.kind === "zone" ? room?.view.zones.get(selected.id) : undefined;
   const title = status?.hasLoadedSnapshot
     ? (room?.view.title ?? initialTitle)
     : initialTitle;
@@ -205,7 +212,12 @@ export function RoomPage({ roomId }: { roomId: string }) {
 
   function updateColor(color: StickyColor): void {
     if (room && note && editable)
-      changeNoteColor(room.doc, room.undo, note.id, color);
+      changeObjectColor(room.doc, room.undo, "elements", note.id, color);
+  }
+
+  function updateZoneColor(color: ZoneColor): void {
+    if (room && zone && editable)
+      changeObjectColor(room.doc, room.undo, "zones", zone.id, color);
   }
 
   function removeSelection(): void {
@@ -266,8 +278,21 @@ export function RoomPage({ roomId }: { roomId: string }) {
       )}
       {note?.type === "sticky" && !editing && (
         <QuickActionBar
+          label="便签操作"
+          swatches={STICKY_SWATCHES}
           color={note.color}
           onColor={updateColor}
+          onDelete={removeSelection}
+          canEdit={editable}
+          canDelete={deletable}
+        />
+      )}
+      {zone && !editing && (
+        <QuickActionBar
+          label="分区操作"
+          swatches={ZONE_SWATCHES}
+          color={zone.color}
+          onColor={updateZoneColor}
           onDelete={removeSelection}
           canEdit={editable}
           canDelete={deletable}

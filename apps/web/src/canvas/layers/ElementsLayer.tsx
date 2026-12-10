@@ -15,15 +15,7 @@ import {
 import type { OnlineMember } from "../../sync/awareness";
 import type { UndoController } from "../../sync/undo-controller";
 import { PlainCollaborativeTextEditor } from "../PlainCollaborativeTextEditor";
-import type { Box } from "../actions";
-
-export type Corner = "nw" | "ne" | "sw" | "se";
-const corners = [
-  { corner: "nw", label: "左上角" },
-  { corner: "ne", label: "右上角" },
-  { corner: "sw", label: "左下角" },
-  { corner: "se", label: "右下角" },
-] as const;
+import { corners, type Box, type Corner } from "../actions";
 
 export function paintNote(element: HTMLElement, { x, y, w, h }: Box): void {
   element.style.transform = `translate(${x}px, ${y}px)`;
@@ -130,7 +122,7 @@ const StickyNote = memo(function StickyNote({
           <button
             key={corner}
             type="button"
-            className={`note-handle note-handle-${corner}`}
+            className={`object-handle object-handle-${corner}`}
             aria-label={`缩放便签${label}`}
             onPointerDown={(event) => {
               event.stopPropagation();

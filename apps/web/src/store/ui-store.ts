@@ -2,8 +2,8 @@ import { createStore } from "zustand/vanilla";
 import type { SyncStatus } from "../sync/sync-client";
 import type { TextTarget } from "../sync/undo-controller";
 
-export type Tool = "select" | "hand" | "note" | "arrow";
-export type Selection = { kind: "element" | "arrow"; id: string };
+export type Tool = "select" | "hand" | "note" | "zone" | "arrow";
+export type Selection = { kind: "element" | "zone" | "arrow"; id: string };
 export interface Viewport {
   x: number;
   y: number;

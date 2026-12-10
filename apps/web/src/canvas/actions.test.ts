@@ -7,7 +7,13 @@ import {
   normalizeRoom,
 } from "@tietie/shared";
 import { UndoController } from "../sync/undo-controller";
-import { addNote } from "./actions";
+import {
+  addNote,
+  addZone,
+  compareZOrder,
+  deleteSelection,
+  updateObjectGeometry,
+} from "./actions";
 
 it("gates creation at 500 and retains concurrent additions until the merged count falls below the cap", () => {
   const left = initRoomDoc();
@@ -55,5 +61,50 @@ it("gates creation at 500 and retains concurrent additions until the merged coun
     rightUndo.destroy();
     left.destroy();
     right.destroy();
+  }
+});
+
+it("shares the object cap across zones and notes and undoes a zone edit on its own", () => {
+  const doc = initRoomDoc();
+  const undo = new UndoController(doc);
+  const point = { x: 15, y: 30 };
+  const getZones = () =>
+    [...normalizeRoom(getRoomRoots(doc)).zones.values()].sort(compareZOrder);
+  try {
+    const first = addZone(doc, undo, point, 2);
+    const second = addZone(doc, undo, point, 2);
+    expect(getZones().map(({ id }) => id)).toEqual([first, second]);
+    expect(addZone(doc, undo, point, 2)).toBeUndefined();
+    expect(
+      addNote(
+        doc,
+        undo,
+        point,
+        {
+          clientId: "visitor",
+          nickname: "旅客",
+          color: "indigo",
+        },
+        2,
+      ),
+    ).toBeUndefined();
+    if (!first || !second) throw new Error("Expected both zones");
+
+    updateObjectGeometry(doc, undo, "zones", second, {
+      x: 75,
+      y: 30,
+      w: 490,
+      h: 730,
+    });
+    expect(getZones()[1]).toMatchObject({ x: 75, w: 490, h: 730 });
+    undo.undo();
+    expect(getZones()[1]).toMatchObject({ x: 15, w: 440, h: 680 });
+    deleteSelection(doc, undo, { kind: "zone", id: first });
+    expect(getZones().map(({ id }) => id)).toEqual([second]);
+    undo.undo();
+    expect(getZones().map(({ id }) => id)).toEqual([first, second]);
+  } finally {
+    undo.destroy();
+    doc.destroy();
   }
 });

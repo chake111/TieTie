@@ -1,41 +1,51 @@
 import {
   CARD_TONES,
   STICKY_COLORS,
-  type ShapeColor,
-  type StickyColor,
+  ZONE_TONES,
+  type ZoneColor,
 } from "@tietie/shared";
 
-export function QuickActionBar({
+export const STICKY_SWATCHES = STICKY_COLORS.map((id) => ({
+  id,
+  // eslint-disable-next-line security/detect-object-injection -- id is from the static sticky palette.
+  ...CARD_TONES[id],
+}));
+export const ZONE_SWATCHES = Object.entries(ZONE_TONES).map(([id, tone]) => ({
+  id: id as ZoneColor,
+  ...tone,
+}));
+
+export function QuickActionBar<Color extends string>({
+  label,
+  swatches,
   color,
   onColor,
   onDelete,
   canEdit,
   canDelete,
 }: {
-  color: ShapeColor;
-  onColor(value: StickyColor): void;
+  label: string;
+  swatches: readonly { id: Color; label: string; className: string }[];
+  color: string;
+  onColor(value: Color): void;
   onDelete(): void;
   canEdit: boolean;
   canDelete: boolean;
 }) {
   return (
-    <div className="quick-action-bar" role="toolbar" aria-label="便签操作">
-      {STICKY_COLORS.map((value) => {
-        // eslint-disable-next-line security/detect-object-injection -- value comes from the static sticky color list.
-        const tone = CARD_TONES[value];
-        return (
-          <button
-            key={value}
-            type="button"
-            className={`color-swatch ${tone.className}`}
-            aria-label={tone.label}
-            title={tone.label}
-            aria-pressed={value === color}
-            disabled={!canEdit}
-            onClick={() => onColor(value)}
-          />
-        );
-      })}
+    <div className="quick-action-bar" role="toolbar" aria-label={label}>
+      {swatches.map((tone) => (
+        <button
+          key={tone.id}
+          type="button"
+          className={`color-swatch ${tone.className}`}
+          aria-label={tone.label}
+          title={tone.label}
+          aria-pressed={tone.id === color}
+          disabled={!canEdit}
+          onClick={() => onColor(tone.id)}
+        />
+      ))}
       <span className="tool-divider" aria-hidden="true" />
       <button
         type="button"

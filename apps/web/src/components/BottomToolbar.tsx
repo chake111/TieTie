@@ -5,6 +5,7 @@ const tools = [
   { id: "select", label: "选择", key: "V", icon: "↖" },
   { id: "hand", label: "抓手", key: "H", icon: "✋" },
   { id: "note", label: "便签", key: "N", icon: "▣" },
+  { id: "zone", label: "分区", key: "F", icon: "▭" },
   { id: "arrow", label: "连线", key: "L", icon: "↗" },
 ] as const satisfies readonly {
   id: Tool;
@@ -38,7 +39,7 @@ export function BottomToolbar({
           aria-pressed={id === current}
           aria-keyshortcuts={key}
           title={`${label} (${key})`}
-          disabled={!canEdit && (id === "note" || id === "arrow")}
+          disabled={!canEdit && id !== "select" && id !== "hand"}
           onClick={() => ui.setState({ tool: id, arrowStart: undefined })}
         >
           <span className="tool-icon" aria-hidden="true">

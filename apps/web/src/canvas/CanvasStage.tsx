@@ -23,15 +23,20 @@ import type { UndoController } from "../sync/undo-controller";
 import {
   addArrow,
   addNote,
+  addZone,
   clamp,
+  compareZOrder,
   deleteSelection,
   roomHasSpace,
-  updateNoteGeometry,
+  updateObjectGeometry,
   type Box,
+  type Corner,
+  type ObjectRoot,
   type Point,
 } from "./actions";
 import { ArrowsLayer } from "./layers/ArrowsLayer";
-import { ElementsLayer, paintNote, type Corner } from "./layers/ElementsLayer";
+import { ElementsLayer, paintNote } from "./layers/ElementsLayer";
+import { paintZone, ZonesLayer } from "./layers/ZonesLayer";
 import { ViewportController } from "./ViewportController";
 import { CursorOverlay } from "./CursorOverlay";
 
@@ -41,8 +46,9 @@ type PanGesture = {
   origin: Point;
   viewport: Viewport;
 };
-type NoteGesture = {
+type ObjectGesture = {
   kind: "move" | "resize";
+  root: ObjectRoot;
   pointerId: number;
   id: string;
   origin: Point;
@@ -52,7 +58,7 @@ type NoteGesture = {
   corner: Corner | undefined;
   moved: boolean;
 };
-type Gesture = PanGesture | NoteGesture;
+type Gesture = PanGesture | ObjectGesture;
 
 interface CanvasStageProps {
   doc: Y.Doc;
@@ -71,6 +77,7 @@ const keys = new Map<string, Tool>([
   ["v", "select"],
   ["h", "hand"],
   ["n", "note"],
+  ["f", "zone"],
   ["l", "arrow"],
 ]);
 
@@ -78,13 +85,19 @@ function pointAt(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY };
 }
 
-function resize(box: Box, dx: number, dy: number, corner: Corner): Box {
+function resize(
+  box: Box,
+  dx: number,
+  dy: number,
+  corner: Corner,
+  limits: typeof OBJECT_SIZES.sticky | typeof OBJECT_SIZES.zone,
+): Box {
   const left = corner.endsWith("w");
   const top = corner.startsWith("n");
   const {
     min: [minW, minH],
     max: [maxW, maxH],
-  } = OBJECT_SIZES.sticky;
+  } = limits;
   const w = clamp(box.w + (left ? -dx : dx), minW, maxW);
   const h = clamp(box.h + (top ? -dy : dy), minH, maxH);
   return {
@@ -115,6 +128,7 @@ export function CanvasStage({
   const gestureRef = useRef<Gesture | undefined>(undefined);
   const spacePressed = useRef(false);
   const nodes = useRef(new Map<string, HTMLElement>());
+  const zoneNodes = useRef(new Map<string, HTMLElement>());
   const ids = useRef(new WeakMap<Element, string>());
   const observer = useRef<ResizeObserver | undefined>(undefined);
   const tool = useStore(ui, (state) => state.tool);
@@ -138,11 +152,12 @@ export function CanvasStage({
     () =>
       [...view.elements.values()]
         .filter(({ type }) => type === "sticky")
-        .sort(
-          (left, right) =>
-            left.zIndex - right.zIndex || (left.id < right.id ? -1 : 1),
-        ),
+        .sort(compareZOrder),
     [view.elements],
+  );
+  const zones = useMemo(
+    () => [...view.zones.values()].sort(compareZOrder),
+    [view.zones],
   );
   const arrows = useMemo(
     () =>
@@ -203,11 +218,19 @@ export function CanvasStage({
     }
   }, []);
 
+  const registerZone = useCallback((id: string, node: HTMLElement | null) => {
+    if (node) zoneNodes.current.set(id, node);
+    else zoneNodes.current.delete(id);
+  }, []);
+
   const boxFor = useCallback(
     (id: string): Box | undefined => {
       const gesture = gestureRef.current;
       const position =
-        gesture && gesture.kind !== "pan" && gesture.id === id
+        gesture &&
+        gesture.kind !== "pan" &&
+        gesture.root === "elements" &&
+        gesture.id === id
           ? gesture.current
           : view.elements.get(id);
       if (!position) return undefined;
@@ -304,27 +327,60 @@ export function CanvasStage({
       return;
     }
     if (event.button !== 0 || event.target !== event.currentTarget) return;
-    if (state.tool === "note" && canEdit) {
-      const id = addNote(
-        doc,
-        undo,
-        viewport.screenToWorld(pointAt(event)),
-        identity,
-        objectLimit,
-      );
+    if ((state.tool === "note" || state.tool === "zone") && canEdit) {
+      const point = viewport.screenToWorld(pointAt(event));
+      const isZone = state.tool === "zone";
+      const id = isZone
+        ? addZone(doc, undo, point, objectLimit)
+        : addNote(doc, undo, point, identity, objectLimit);
       if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
-      else ui.setState({ tool: "select", selected: { kind: "element", id } });
+      else
+        ui.setState({
+          tool: "select",
+          selected: { kind: isZone ? "zone" : "element", id },
+        });
     } else {
       ui.setState({ selected: undefined, arrowStart: undefined });
     }
   }
+
+  const beginObjectGesture = useCallback(
+    (
+      root: ObjectRoot,
+      id: string,
+      box: Box | undefined,
+      event: PointerEvent,
+      corner?: Corner,
+    ) => {
+      ui.setState({
+        selected: { kind: root === "zones" ? "zone" : "element", id },
+      });
+      const viewport = viewportRef.current;
+      if (!canEdit || !viewport || !box) return;
+      const { x, y, w, h } = box;
+      const original = { x, y, w, h };
+      gestureRef.current = {
+        kind: corner ? "resize" : "move",
+        root,
+        id,
+        pointerId: event.pointerId,
+        origin: pointAt(event),
+        original,
+        current: original,
+        zoom: viewport.value.zoom,
+        corner,
+        moved: false,
+      };
+    },
+    [canEdit, ui],
+  );
 
   const onNotePress = useCallback(
     (id: string, event: PointerEvent<HTMLElement>, corner?: Corner) => {
       if (event.button !== 0 || spacePressed.current || gestureRef.current)
         return;
       const state = ui.getState();
-      if (state.tool === "hand" || state.tool === "note") return;
+      if (state.tool !== "select" && state.tool !== "arrow") return;
       event.stopPropagation();
 
       if (state.tool === "arrow") {
@@ -355,27 +411,36 @@ export function CanvasStage({
         return;
       }
 
-      ui.setState({ selected: { kind: "element", id } });
-      const stage = stageRef.current;
-      const viewport = viewportRef.current;
-      const note = view.elements.get(id);
-      if (!canEdit || !stage || !viewport || !note) return;
-      const { x, y, w, h } = note;
-      const original = { x, y, w, h };
-      gestureRef.current = {
-        kind: corner ? "resize" : "move",
-        id,
-        pointerId: event.pointerId,
-        origin: pointAt(event),
-        original,
-        current: original,
-        zoom: viewport.value.zoom,
-        corner,
-        moved: false,
-      };
+      beginObjectGesture("elements", id, view.elements.get(id), event, corner);
     },
-    [canEdit, doc, objectLimit, ui, undo, view.elements],
+    [beginObjectGesture, canEdit, doc, objectLimit, ui, undo, view.elements],
   );
+
+  const onZonePress = useCallback(
+    (id: string, event: PointerEvent<HTMLElement>, corner?: Corner) => {
+      if (
+        event.button !== 0 ||
+        spacePressed.current ||
+        gestureRef.current ||
+        ui.getState().tool !== "select"
+      )
+        return;
+      event.stopPropagation();
+      beginObjectGesture("zones", id, view.zones.get(id), event, corner);
+    },
+    [beginObjectGesture, ui, view.zones],
+  );
+
+  function paintGesture(gesture: ObjectGesture, box: Box): void {
+    if (gesture.root === "zones") {
+      const node = zoneNodes.current.get(gesture.id);
+      if (node) paintZone(node, box);
+      return;
+    }
+    const node = nodes.current.get(gesture.id);
+    if (node) paintNote(node, box);
+    redrawArrows.current?.(gesture.id);
+  }
 
   function onMove(event: PointerEvent<HTMLDivElement>): void {
     const viewport = viewportRef.current;
@@ -399,15 +464,19 @@ export function CanvasStage({
     }
     const original = gesture.original;
     gesture.current = gesture.corner
-      ? resize(original, dx / gesture.zoom, dy / gesture.zoom, gesture.corner)
+      ? resize(
+          original,
+          dx / gesture.zoom,
+          dy / gesture.zoom,
+          gesture.corner,
+          gesture.root === "zones" ? OBJECT_SIZES.zone : OBJECT_SIZES.sticky,
+        )
       : {
           ...original,
           x: clamp(original.x + dx / gesture.zoom, WORLD_MIN, WORLD_MAX),
           y: clamp(original.y + dy / gesture.zoom, WORLD_MIN, WORLD_MAX),
         };
-    const node = nodes.current.get(gesture.id);
-    if (node) paintNote(node, gesture.current);
-    redrawArrows.current?.(gesture.id);
+    paintGesture(gesture, gesture.current);
   }
 
   function finishGesture(
@@ -421,16 +490,16 @@ export function CanvasStage({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     if (gesture.kind === "pan" || !gesture.moved) return;
-    const note = view.elements.get(gesture.id);
-    if (!note) return;
+    const object = (gesture.root === "zones" ? view.zones : view.elements).get(
+      gesture.id,
+    );
+    if (!object) return;
     if (commit && canEdit) {
       const { x, y } = gesture.current;
       const geometry = gesture.kind === "move" ? { x, y } : gesture.current;
-      updateNoteGeometry(doc, undo, gesture.id, geometry);
+      updateObjectGeometry(doc, undo, gesture.root, gesture.id, geometry);
     } else {
-      const node = nodes.current.get(gesture.id);
-      if (node) paintNote(node, note);
-      redrawArrows.current?.(gesture.id);
+      paintGesture(gesture, object);
     }
   }
 
@@ -445,12 +514,27 @@ export function CanvasStage({
     },
     [ui],
   );
+  const editZone = useCallback(
+    (id: string) => {
+      if (ui.getState().tool === "select") {
+        ui.setState({
+          selected: { kind: "zone", id },
+          editing: { root: "zones", id },
+        });
+      }
+    },
+    [ui],
+  );
   const finishEdit = useCallback(
     () => ui.setState({ editing: undefined }),
     [ui],
   );
   const reportLimit = useCallback(
     () => ui.setState({ toast: "便签正文最多 2000 个字符" }),
+    [ui],
+  );
+  const reportZoneLimit = useCallback(
+    () => ui.setState({ toast: "分区标题最多 100 个字符" }),
     [ui],
   );
 
@@ -469,7 +553,18 @@ export function CanvasStage({
         onLostPointerCapture={(event) => finishGesture(event, false)}
       >
         <div ref={worldRef} className="canvas-world">
-          <div className="world-layer-pane layer-zones" />
+          <ZonesLayer
+            zones={zones}
+            selectedId={selected?.kind === "zone" ? selected.id : undefined}
+            editingId={editing?.root === "zones" ? editing.id : undefined}
+            canEdit={canEdit}
+            undo={undo}
+            onRegister={registerZone}
+            onPress={onZonePress}
+            onEdit={editZone}
+            onExit={finishEdit}
+            onLimit={reportZoneLimit}
+          />
           <ArrowsLayer
             arrows={arrows}
             boxFor={boxFor}
@@ -516,9 +611,10 @@ export function CanvasStage({
           type="button"
           aria-label="自适应全览"
           onClick={() =>
-            viewportRef.current?.fit(
-              notes.flatMap(({ id }) => boxFor(id) ?? []),
-            )
+            viewportRef.current?.fit([
+              ...zones,
+              ...notes.flatMap(({ id }) => boxFor(id) ?? []),
+            ])
           }
         >
           {Math.round(zoom * 100)}%

@@ -8,6 +8,7 @@ import {
   WORLD_MAX,
   WORLD_MIN,
   type StickyColor,
+  type ZoneColor,
 } from "@tietie/shared";
 import { newEntityId, type Identity } from "../store/identity-store";
 import type { Selection } from "../store/ui-store";
@@ -21,6 +22,25 @@ export interface Point {
 export interface Box extends Point {
   w: number;
   h: number;
+}
+
+export type ObjectRoot = "elements" | "zones";
+export type Corner = "nw" | "ne" | "sw" | "se";
+export const corners = [
+  { corner: "nw", label: "左上角" },
+  { corner: "ne", label: "右上角" },
+  { corner: "sw", label: "左下角" },
+  { corner: "se", label: "右下角" },
+] as const;
+
+export function compareZOrder(
+  left: { zIndex: number; id: string },
+  right: { zIndex: number; id: string },
+): number {
+  return (
+    left.zIndex - right.zIndex ||
+    (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+  );
 }
 
 export function clamp(value: number, min: number, max: number): number {
@@ -108,30 +128,69 @@ export function addArrow(
   return id;
 }
 
-export function updateNoteGeometry(
+export function addZone(
   doc: Y.Doc,
   undo: UndoController,
+  point: Point,
+  limit: number,
+): string | undefined {
+  const roots = getRoomRoots(doc);
+  const view = normalizeRoom(roots);
+  if (countRoomObjects(view) >= limit) return undefined;
+  const [w, h] = OBJECT_SIZES.zone.default;
+  let maxZ = 0;
+  for (const zone of view.zones.values()) maxZ = Math.max(maxZ, zone.zIndex);
+  const id = newEntityId();
+  undo.performCanvasAction(() =>
+    roots.zones.set(
+      id,
+      new Y.Map<unknown>(
+        Object.entries({
+          id,
+          x: clamp(point.x, WORLD_MIN, WORLD_MAX),
+          y: clamp(point.y, WORLD_MIN, WORLD_MAX),
+          w,
+          h,
+          color: DEFAULT_TOKENS.zoneColor,
+          zIndex: maxZ + 1,
+          title: new Y.Text(),
+        }),
+      ),
+    ),
+  );
+  return id;
+}
+
+export function updateObjectGeometry(
+  doc: Y.Doc,
+  undo: UndoController,
+  root: ObjectRoot,
   id: string,
   geometry: Point | Box,
 ): void {
-  const note = getRoomRoots(doc).elements.get(id);
-  if (!note) return;
+  const roots = getRoomRoots(doc);
+  // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
+  const object = roots[root].get(id);
+  if (!object) return;
   undo.performCanvasAction(() => {
     for (const [key, value] of Object.entries(geometry)) {
-      if (note.get(key) !== value) note.set(key, value);
+      if (object.get(key) !== value) object.set(key, value);
     }
   });
 }
 
-export function changeNoteColor(
+export function changeObjectColor(
   doc: Y.Doc,
   undo: UndoController,
+  root: ObjectRoot,
   id: string,
-  color: StickyColor,
+  color: StickyColor | ZoneColor,
 ): void {
-  const note = getRoomRoots(doc).elements.get(id);
-  if (note && note.get("color") !== color)
-    undo.performCanvasAction(() => note.set("color", color));
+  const roots = getRoomRoots(doc);
+  // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
+  const object = roots[root].get(id);
+  if (object && object.get("color") !== color)
+    undo.performCanvasAction(() => object.set("color", color));
 }
 
 export function deleteSelection(
@@ -139,7 +198,12 @@ export function deleteSelection(
   undo: UndoController,
   selected: Selection,
 ): void {
-  const { elements, arrows } = getRoomRoots(doc);
+  const { elements, arrows, zones } = getRoomRoots(doc);
+  if (selected.kind === "zone") {
+    if (zones.has(selected.id))
+      undo.performCanvasAction(() => zones.delete(selected.id));
+    return;
+  }
   if (selected.kind === "element") {
     if (!elements.has(selected.id)) return;
     undo.performCanvasAction(() => {
