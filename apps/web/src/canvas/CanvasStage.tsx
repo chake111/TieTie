@@ -37,6 +37,7 @@ import {
   type Point,
 } from "./actions";
 import { ArrowsLayer } from "./layers/ArrowsLayer";
+import type { ArrowEndpoint } from "./arrow-geometry";
 import { ElementsLayer, paintElement } from "./layers/ElementsLayer";
 import { paintZone, ZonesLayer } from "./layers/ZonesLayer";
 import { ViewportController } from "./ViewportController";
@@ -74,6 +75,7 @@ interface CanvasStageProps {
   objectLimit: number;
   canEdit: boolean;
   canDelete: boolean;
+  selectedArrowId: string | undefined;
 }
 
 const keys = new Map<string, Tool>([
@@ -101,6 +103,7 @@ export function CanvasStage({
   objectLimit,
   canEdit,
   canDelete,
+  selectedArrowId,
 }: CanvasStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -139,13 +142,8 @@ export function CanvasStage({
     [view.zones],
   );
   const arrows = useMemo(
-    () =>
-      selectVisibleArrows(view.arrows.values()).filter(
-        ({ fromId, toId }) =>
-          view.elements.get(fromId)?.type === "sticky" &&
-          view.elements.get(toId)?.type === "sticky",
-      ),
-    [view.arrows, view.elements],
+    () => selectVisibleArrows(view.arrows.values()),
+    [view.arrows],
   );
 
   useLayoutEffect(() => {
@@ -203,7 +201,9 @@ export function CanvasStage({
   }, []);
 
   const boxFor = useCallback(
-    (id: string): Box | undefined => {
+    (id: string): ArrowEndpoint | undefined => {
+      const element = view.elements.get(id);
+      if (!element) return;
       const gesture = gestureRef.current;
       const position =
         gesture &&
@@ -211,14 +211,14 @@ export function CanvasStage({
         gesture.root === "elements" &&
         gesture.id === id
           ? gesture.current
-          : view.elements.get(id);
-      if (!position) return undefined;
+          : element;
       const { x, y, w, h } = position;
       return {
         x,
         y,
         w,
         h: Math.max(h, nodes.current.get(id)?.offsetHeight ?? 0),
+        type: element.type,
       };
     },
     [view.elements],
@@ -378,12 +378,15 @@ export function CanvasStage({
       event.stopPropagation();
 
       if (state.tool === "arrow") {
-        if (!canEdit || view.elements.get(id)?.type !== "sticky") return;
+        if (!canEdit) return;
         if (!state.arrowStart) {
           ui.setState({ arrowStart: id, selected: { kind: "element", id } });
           return;
         }
-        if (state.arrowStart === id) return;
+        if (state.arrowStart === id) {
+          ui.setState({ toast: "请选择另一个对象" });
+          return;
+        }
         if (!roomHasSpace(doc, objectLimit)) {
           ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
           return;
@@ -401,7 +404,7 @@ export function CanvasStage({
             arrowStart: undefined,
             selected: { kind: "arrow", id: connection },
           });
-        else ui.setState({ toast: "这两个便签已有同向连线" });
+        else ui.setState({ toast: "两个对象已有同向连线" });
         return;
       }
 
@@ -537,6 +540,10 @@ export function CanvasStage({
     () => ui.setState({ toast: "分区标题最多 100 个字符" }),
     [ui],
   );
+  const reportArrowLimit = useCallback(
+    () => ui.setState({ toast: "连线标签最多 100 个字符" }),
+    [ui],
+  );
 
   return (
     <section className="canvas-workspace">
@@ -569,12 +576,29 @@ export function CanvasStage({
             arrows={arrows}
             boxFor={boxFor}
             redrawRef={redrawArrows}
-            selectedId={selected?.kind === "arrow" ? selected.id : undefined}
+            selectedId={selectedArrowId}
+            editingArrow={
+              editing?.root === "arrows"
+                ? view.arrows.get(editing.id)
+                : undefined
+            }
+            undo={undo}
+            canEdit={canEdit}
             onSelect={(id) => {
               if (tool !== "select" || spacePressed.current) return false;
               ui.setState({ selected: { kind: "arrow", id } });
               return true;
             }}
+            onEdit={(id) => {
+              if (tool === "select") {
+                ui.setState({
+                  selected: { kind: "arrow", id },
+                  editing: { root: "arrows", id },
+                });
+              }
+            }}
+            onExit={finishEdit}
+            onLimit={reportArrowLimit}
           />
           <ElementsLayer
             elements={elements}
@@ -590,7 +614,6 @@ export function CanvasStage({
             onExit={finishEdit}
             onLimit={reportLimit}
           />
-          <div className="world-layer-pane layer-labels" />
           <div className="world-layer-pane layer-comments" />
           <div
             ref={cursorsRef}

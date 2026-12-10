@@ -51,6 +51,18 @@
   --zone-fill: #fff1f2;
   --zone-border: #fecdd3;
 }
+.tone-arrow-ink {
+  --card-fill: #1e293b;
+}
+.tone-arrow-indigo {
+  --card-fill: #5b5ce6;
+}
+.tone-arrow-orange {
+  --card-fill: #f97316;
+}
+.tone-arrow-emerald {
+  --card-fill: #10b981;
+}
 .fs-sm {
   font-size: 13px;
   line-height: 1.5;

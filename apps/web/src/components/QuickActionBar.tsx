@@ -1,8 +1,11 @@
+import type { ReactNode } from "react";
 import {
   CARD_TONES,
+  STROKE_TONES,
   ZONE_TONES,
   type FontSize,
   type ShapeColor,
+  type StrokeColor,
   type ZoneColor,
 } from "@tietie/shared";
 
@@ -17,6 +20,13 @@ export const ZONE_SWATCHES = Object.entries(ZONE_TONES).map(([id, tone]) => ({
   id: id as ZoneColor,
   ...tone,
 }));
+export const ARROW_SWATCHES = Object.entries(STROKE_TONES).map(
+  ([id, tone]) => ({
+    id: id as StrokeColor,
+    label: tone.label,
+    className: `tone-arrow-${id}`,
+  }),
+);
 
 const fontChoices = [
   { size: "sm", label: "小字号", className: "fs-sm" },
@@ -33,6 +43,7 @@ export function QuickActionBar<Color extends string>({
   onDelete,
   canEdit,
   canDelete,
+  children,
 }: {
   label: string;
   swatches: readonly { id: Color; label: string; className: string }[];
@@ -42,6 +53,7 @@ export function QuickActionBar<Color extends string>({
   onDelete(): void;
   canEdit: boolean;
   canDelete: boolean;
+  children?: ReactNode;
 }) {
   return (
     <div className="quick-action-bar" role="toolbar" aria-label={label}>
@@ -75,6 +87,7 @@ export function QuickActionBar<Color extends string>({
           ))}
         </div>
       )}
+      {children}
       <span className="tool-divider" aria-hidden="true" />
       <button
         type="button"

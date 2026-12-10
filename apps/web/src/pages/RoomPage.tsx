@@ -6,20 +6,25 @@ import {
   MAX_OBJECTS_SOFT_CAP,
   normalizeRoom,
   normalizeTitle,
+  selectVisibleArrows,
   UNTITLED_BOARD,
+  type ArrowStyle,
   type NormalizedRoom,
   type FontSize,
   type ShapeColor,
+  type StrokeColor,
   type ZoneColor,
 } from "@tietie/shared";
 import { CanvasStage } from "../canvas/CanvasStage";
 import {
+  changeArrowAppearance,
   changeElementFontSize,
   changeObjectColor,
   deleteSelection,
 } from "../canvas/actions";
 import { BottomToolbar } from "../components/BottomToolbar";
 import {
+  ARROW_SWATCHES,
   QuickActionBar,
   SHAPE_SWATCHES,
   STICKY_SWATCHES,
@@ -203,6 +208,15 @@ export function RoomPage({ roomId }: { roomId: string }) {
       : undefined;
   const zone =
     selected?.kind === "zone" ? room?.view.zones.get(selected.id) : undefined;
+  const selectedArrow =
+    selected?.kind === "arrow" ? room?.view.arrows.get(selected.id) : undefined;
+  const arrow =
+    selectedArrow && room
+      ? selectVisibleArrows(room.view.arrows.values()).find(
+          ({ fromId, toId }) =>
+            fromId === selectedArrow.fromId && toId === selectedArrow.toId,
+        )
+      : undefined;
   const title = status?.hasLoadedSnapshot
     ? (room?.view.title ?? initialTitle)
     : initialTitle;
@@ -229,6 +243,13 @@ export function RoomPage({ roomId }: { roomId: string }) {
   function updateZoneColor(color: ZoneColor): void {
     if (room && zone && editable)
       changeObjectColor(room.doc, room.undo, "zones", zone.id, color);
+  }
+
+  function updateArrow(
+    change: { color: StrokeColor } | { style: ArrowStyle },
+  ): void {
+    if (room && arrow && editable)
+      changeArrowAppearance(room.doc, room.undo, arrow.id, change);
   }
 
   function removeSelection(): void {
@@ -267,6 +288,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
           objectLimit={objectLimit}
           canEdit={editable}
           canDelete={deletable}
+          selectedArrowId={arrow?.id}
         />
       ) : (
         <main className="canvas-loading" aria-busy="true">
@@ -311,6 +333,40 @@ export function RoomPage({ roomId }: { roomId: string }) {
           canEdit={editable}
           canDelete={deletable}
         />
+      )}
+      {arrow && !editing && (
+        <QuickActionBar
+          label="连线操作"
+          swatches={ARROW_SWATCHES}
+          color={arrow.color}
+          onColor={(color) => updateArrow({ color })}
+          onDelete={removeSelection}
+          canEdit={editable}
+          canDelete={deletable}
+        >
+          {(["solid", "dashed"] as const).map((style) => (
+            <button
+              key={style}
+              type="button"
+              className="quiet-button arrow-style"
+              disabled={!editable}
+              aria-pressed={style === arrow.style}
+              onClick={() => updateArrow({ style })}
+            >
+              {style === "solid" ? "实线" : "虚线"}
+            </button>
+          ))}
+          <button
+            className="quiet-button"
+            type="button"
+            disabled={!editable}
+            onClick={() =>
+              ui.setState({ editing: { root: "arrows", id: arrow.id } })
+            }
+          >
+            编辑标签
+          </button>
+        </QuickActionBar>
       )}
       {showInviteLink && (
         <aside className="invite-link">

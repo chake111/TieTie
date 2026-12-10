@@ -8,8 +8,10 @@ import {
   WORLD_MAX,
   WORLD_MIN,
   type ElementType,
+  type ArrowStyle,
   type FontSize,
   type ShapeColor,
+  type StrokeColor,
   type ZoneColor,
 } from "@tietie/shared";
 import { newEntityId, type Identity } from "../store/identity-store";
@@ -141,8 +143,8 @@ export function addArrow(
   const view = normalizeRoom(roots);
   if (
     fromId === toId ||
-    view.elements.get(fromId)?.type !== "sticky" ||
-    view.elements.get(toId)?.type !== "sticky" ||
+    !view.elements.has(fromId) ||
+    !view.elements.has(toId) ||
     countRoomObjects(view) >= limit ||
     [...view.arrows.values()].some(
       (arrow) => arrow.fromId === fromId && arrow.toId === toId,
@@ -242,6 +244,20 @@ export function changeElementFontSize(
   const element = getRoomRoots(doc).elements.get(id);
   if (element && element.get("fontSize") !== size) {
     undo.performCanvasAction(() => element.set("fontSize", size));
+  }
+}
+
+export function changeArrowAppearance(
+  doc: Y.Doc,
+  undo: UndoController,
+  id: string,
+  change: { color: StrokeColor } | { style: ArrowStyle },
+): void {
+  const arrow = getRoomRoots(doc).arrows.get(id);
+  if (!arrow) return;
+  const [field, value] = Object.entries(change)[0]!;
+  if (arrow.get(field) !== value) {
+    undo.performCanvasAction(() => arrow.set(field, value));
   }
 }
 

@@ -5,9 +5,11 @@ import {
   getRoomRoots,
   initRoomDoc,
   normalizeRoom,
+  selectVisibleArrows,
 } from "@tietie/shared";
 import { UndoController } from "../sync/undo-controller";
 import {
+  addArrow,
   addElement,
   addZone,
   compareZOrder,
@@ -60,6 +62,48 @@ it("gates creation at 500 and retains concurrent additions until the merged coun
   } finally {
     baseUndo.destroy();
     rightUndo.destroy();
+    left.destroy();
+    right.destroy();
+  }
+});
+
+it("deletes every merged arrow in the selected direction and restores them in one undo", () => {
+  const left = initRoomDoc();
+  const right = new Y.Doc();
+  const a = new UndoController(left);
+  const b = new UndoController(right);
+  const author = {
+    clientId: "visitor",
+    nickname: "旅客",
+    color: "indigo",
+  } as const;
+  try {
+    const start = addElement(left, a, { x: 0, y: 0 }, author, 500);
+    const end = addElement(left, a, { x: 250, y: 0 }, author, 500, "circle");
+    if (!start || !end) throw new Error("Expected both endpoints");
+    expect(addArrow(left, a, start, end, 500)).toBeDefined();
+    expect(addArrow(left, a, start, end, 500)).toBeUndefined();
+    expect(addArrow(left, a, start, start, 500)).toBeUndefined();
+    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
+    expect(addArrow(left, a, end, start, 500)).toBeDefined();
+    expect(addArrow(right, b, end, start, 500)).toBeDefined();
+    Y.applyUpdate(left, Y.encodeStateAsUpdate(right));
+    const { arrows } = getRoomRoots(left);
+    expect(arrows.size).toBe(3);
+    const visible = () =>
+      selectVisibleArrows(normalizeRoom(getRoomRoots(left)).arrows.values());
+    expect(visible()).toHaveLength(2);
+    const reverse = visible().find(({ fromId }) => fromId === end);
+    if (!reverse) throw new Error("Expected the reverse arrow");
+    deleteSelection(left, a, { kind: "arrow", id: reverse.id });
+    expect(arrows.size).toBe(1);
+    expect(visible()).toHaveLength(1);
+    a.undo();
+    expect(arrows.size).toBe(3);
+    expect(visible()).toHaveLength(2);
+  } finally {
+    a.destroy();
+    b.destroy();
     left.destroy();
     right.destroy();
   }
