@@ -1,6 +1,6 @@
 # ADR-002：单机持久化、内存淘汰与闲置清理方案（OQ-2）
 
-- **状态**：阶段 1 修订版（待终审确认）
+- **状态**：阶段 1 已确认
 - **关联规格**：[SPEC.md](../SPEC.md) §2.1、§4.1、§4.2、§4.3、AC-9、§7.1（OQ-2）
 - **决策时间**：2026-12-10
 
@@ -12,7 +12,7 @@ TieTie 部署于单机 Docker Compose 环境，持久化与房间生命周期须
 1. **持续写入下 `SIGKILL` RPO ≤ 3 s**：禁止会被连续写入无限推迟的纯 trailing debounce，必须有不重置的 `max-wait` 上限，且 `max-wait 窗口 + 写盘耗时 ≤ 3 s`（以 `0x05 SYNC_ACK` 作为服务端接收确认时刻起点）。
 2. **优雅停机 `SIGTERM` ≤ 5 s 全量落盘退出**（`stop_grace_period: 15s`，0 丢失）。
 3. **4 MB 单房硬上限 + 兼容压缩**：支持定期压缩增量日志为快照，压缩必须保留 CRDT `DeleteSet`/`StateVector`，满态允许删除对象释放空间并在回落 `< 3.8 MB` 后恢复。
-4. **单机全局资源双防线**：内存活跃房间同时受数量（`200`）与编码体积（`64 MB`）双上限约束；全站受总房数（`5000`）与总磁盘（`2048 MB`，含 `64 MB` WAL 预留）约束，**建房与已有房间增量写入双路径校验**，防写穿全站容量。
+4. **单机全局资源双防线**：内存活跃房间同时受数量（`200`）与编码体积（初始 `16 MiB`，含临时文档）双上限约束；全站受总房数（`5000`）与总磁盘（`2048 MB`，含 `64 MB` WAL 预留）约束，**建房与已有房间增量写入双路径校验**，防写穿全站容量。
 5. **闲置与空房短 TTL 巡检及可测试性**：常规 `ROOM_IDLE_TTL_DAYS`（默认 `30`，`0` 关闭全部自动清理）+ 空房短周期 `EMPTY_ROOM_TTL_HOURS`（默认 `24`）；存活 WS 连接房间豁免清理且巡检时顺带续期 `last_active_at`；HTTP GET 不续期；测试环境支持 `ROOM_IDLE_TTL_SECONDS` 与注入时钟。
 
 ---
@@ -48,7 +48,7 @@ PRAGMA wal_autocheckpoint = 1000; -- 默认约 4 MB 自动 checkpoint，防止 W
 ### 3.2 落盘与压缩状态机（保证 RPO ≤ 3 s 与 `SIGTERM ≤ 5 s`）
 每个加载在内存中的房间维护待落盘增量队列 `pendingUpdates: Uint8Array[]` 及两个计时器：
 1. **短防抖窗口（`FLUSH_DEBOUNCE_MS = 500`）**：写入安静 500 ms 后合并 `Y.mergeUpdates(pendingUpdates)` 写入 `room_updates` 单行事务，减少碎片。
-2. **硬最大等待窗口（`FLUSH_MAX_WAIT_MS = 1500`）**：当 `pendingUpdates` 从空变为非空时启动（**后续写入绝不重置该计时器**）；到期无论写入是否仍在持续，立即合并刷盘。若本批更新触及 `meta.title`，经共享包 `normalizeTitle()` 剥离控制/Bidi 字符并截断至 100 码点后同事务刷新 `rooms.title`。
+2. **硬最大等待窗口（`FLUSH_MAX_WAIT_MS = 1500`）**：当 `pendingUpdates` 从空变为非空时启动（**后续写入绝不重置该计时器**）；到期无论写入是否仍在持续，立即合并刷盘。每次追加增量时，以同一事务写入当前有效 object_count 和 storage_bytes，停机合批同样执行。若本批更新触及 `meta.title`，经共享包 `normalizeTitle()` 剥离控制/Bidi 字符并截断至 100 码点后同事务刷新 `rooms.title`。
    - **RPO 算账**：客户端收到 `0x05 SYNC_ACK` 时更新已入队且 `max-wait` 已启动 → `max-wait (1.5 s) + 单次事务写盘 (< 0.1 s，留 1.4 s 磁盘抖动余量) ≤ 3.0 s`，满足 AC-9 持续 10 s 每秒写入后 `SIGKILL` 的 RPO ≤ 3 s 目标。
 3. **增量压缩触发条件**：内存中的 `room.doc` 创建时即启用 `{ gc: true }`；满足以下任一条件时，直接调用 `Y.encodeStateAsUpdate(room.doc)` 生成紧凑快照，在**单个 SQLite 事务**内更新 `rooms.snapshot`、`rooms.title`（已截断）、`rooms.storage_bytes`、`rooms.object_count` 并清空该房 `room_updates`：
    - 该房未压缩增量行数 `≥ 50` 条，或增量累计字节 `≥ 256 KB`；
@@ -66,15 +66,15 @@ PRAGMA wal_autocheckpoint = 1000; -- 默认约 4 MB 自动 checkpoint，防止 W
   - 标准 500 对象基准集：编码 `272.4 KB`，V8 堆增量 `2.83 MB`（`~10.6×`）；
   - 极端双端交替单字碎片（40,000 汉字，每个字符不可合并为独立 Item）：编码 `476.9 KB`，V8 堆增量 `24.54 MB`（`~52.7×`），单个极端 4 MB 房间堆占用可达 `~200 MB`。
   - 仅靠 200 房数上限无法阻止极端碎片文档在 4 GB 宿主机触发 OOM，因此实行**房间数 + 编码字节双上限**：
-    - `MAX_ACTIVE_ROOMS_IN_MEMORY = 200` **且** `MAX_ACTIVE_ROOMS_BYTES_MB = 64`（常规房间仍可同时驻留 200 房，极端 4 MB 碎片房最多常驻 ~16 房）；
+    - 驻留及临时文档共用 16 MiB 初始编码预算。按实测 52.7 倍估算约占 843 MiB 堆，其余空间供运行时、网络缓冲和瞬时分配使用。发布前以目标容器峰值 RSS、堆和并发写入测量校准。
     - Compose 为 `app` 配置 `mem_limit: 2g`，Node 设置 `NODE_OPTIONS=--max-old-space-size=1536`。
 - **LRU 淘汰与 `4503 SERVER_BUSY`**：
   - 房间存活 WS 连接数归零后，立即刷盘 + 悬挂/孤儿清理 + 压缩快照，并标为 `idleSince = now`；闲置 `ROOM_MEMORY_IDLE_MS = 60_000`（60 s）无新连接即从内存 Map 移除；
-  - 新房间加载触及 `200` 房或 `64 MB` 编码字节上限时，优先立即淘汰最久闲置的零连接房间；若槽位或字节预算全部被存在存活 WS 连接的房间占满，WS 升级后立即返回 **`4503 SERVER_BUSY`**。
+  - 加载前按持久化快照与增量大小预留空间，在线写入前按预计增长和临时校验副本预留。加载或增长后须留足最大驻留房的一份校验副本空间；全进程串行分配校验副本。先淘汰闲置房；预算仍不足时返回 4503，客户端保留未确认改动。
 - **全站容量硬护栏（`MAX_TOTAL_ROOMS = 5000`，`MAX_STORAGE_MB = 2048`，`WAL_RESERVE_MB = 64`）**：
   - 实时预算公式：`usedBytes = dbAndWalAndShmDiskBytes + totalPendingInMemoryBytes + WAL_RESERVE_MB * 1024 * 1024`（落盘/压缩/清理时精确校准，内存增量写入实时累加）；
   - **建房前（`POST /api/rooms`）**：检查 `totalRooms < 5000` 且 `usedBytes < MAX_STORAGE_MB`，超限返回 HTTP `503 STORAGE_CAPACITY_EXCEEDED`，绝不删除旧房；
-  - **已有房间增量写入前**：同样校验 `usedBytes + incomingBytes ≤ MAX_STORAGE_MB`，超限时拒绝扩容写入（发 `CTRL STORAGE_CAPACITY_EXCEEDED` + `ws.close(4413)`），仅放行影子校验后可缩小体积的删除操作，防止已有房间写穿全站 2048 MB。
+  - 普通写入计入 64 MiB WAL 预留。全站达普通写入水位时，串行处理经影子校验确认缩小快照的删除：预估快照替换事务与 WAL 所需物理空间，在预留内提交快照、更新计数并清理增量；执行 checkpoint、增量 vacuum，再 checkpoint，按实际文件大小重算预算。回收完成且预算充足后恢复普通写入。SQLite 提交成功后再更新权威文档、广播并 ACK。提交前物理余量不足或事务回滚时保留原状态；提交后回收延迟则维持容量限制并重试 checkpoint。
 
 ### 3.4 闲置与空房短 TTL 清理及竞态不变式
 - **时钟抽象**：服务端所有过期判定与 `last_active_at` 写入统一经 `Clock.now()`（测试环境支持注入虚拟偏移或仅 `NODE_ENV=test` 启用的 `ROOM_IDLE_TTL_SECONDS`）。

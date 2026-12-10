@@ -1,6 +1,6 @@
 # 贴贴板（TieTie）系统架构与技术规格说明书（ARCHITECTURE）
 
-- **文档状态**：阶段 1 修订版（待终审确认）
+- **文档状态**：阶段 1 已确认
 - **对应产品规格**：[SPEC.md](./SPEC.md)（阶段 0 已确认，含阶段 1 同步微调）
 - **关联决策记录**：[ADR-001](./adr/ADR-001-crdt-and-sync-server.md) · [ADR-002](./adr/ADR-002-storage-and-room-lifecycle.md) · [ADR-003](./adr/ADR-003-frontend-and-renderer.md) · [ADR-004](./adr/ADR-004-proxy-ratelimit-and-security.md)
 - **设计常量清单**：[DESIGN_TOKENS.md](./DESIGN_TOKENS.md)
@@ -24,7 +24,7 @@ flowchart LR
         end
 
         subgraph Internal["内部网络 tietie-internal（禁止宿主机直连）"]
-            App["Node.js 22 单进程服务 (mem_limit: 2g, stop_grace_period: 15s)<br/>Fastify REST · ws 分片同步/ACK/背压<br/>Origin/限流门禁 · RoomManager(LRU≤200 且 ≤64MB) · TtlSweeper"]
+            App["Node.js 22 单进程服务 (mem_limit: 2g, stop_grace_period: 15s)<br/>Fastify REST · ws 分片同步/ACK/背压<br/>Origin/限流门禁 · RoomManager(LRU≤200 且 ≤16MiB) · TtlSweeper"]
             Vol[("SQLite WAL 数据卷<br/>tietie.db (rooms + room_updates)<br/>全站≤5000房 / ≤2048MB(含64MB WAL预留)")]
         end
     end
@@ -35,19 +35,19 @@ flowchart LR
     App <-->|"better-sqlite3 同步事务<br/>max-wait≤1.5s / SIGTERM≤5s"| Vol
 ```
 
-### 1.2 核心技术栈与拟引入依赖清单（待阶段 2 审批入库）
+### 1.2 核心技术栈与拟引入依赖清单（已审批）
 
 全部核心依赖均核实为 MIT 或 Apache-2.0 宽松开源许可证，无 GPL/AGPL 依赖，不绑定特定云厂商托管服务：
 
 | 层级 | 选型 | 许可证 | 用途说明 | 对应 ADR |
 | :--- | :--- | :--- | :--- | :--- |
-| **工程与语言** | TypeScript 5.x + `pnpm` Workspaces + Node.js 22 LTS | Apache-2.0 / MIT | 前后端共享 Schema、读时规范化与协议编解码 | — |
+| **工程与语言** | TypeScript 5.9.x + `pnpm` Workspaces + Node.js 22 LTS | Apache-2.0 / MIT | 前后端共享 Schema、读时规范化与协议编解码（锁定 TS 5.x 兼容 `typescript-eslint@8`） | — |
 | **CRDT 与同步协议** | `yjs` (13.x)、`y-protocols`、`lib0` | MIT | 字符级合并、个人 `UndoManager`、Awareness、二进制编码 | [ADR-001](./adr/ADR-001-crdt-and-sync-server.md) |
-| **服务端框架与 WS** | `fastify` (5.x)、`ws` (8.x)、`pino` | MIT | REST API、二进制 WS 帧、64 KB `maxPayload` 硬限制、脱敏结构化日志 | [ADR-001](./adr/ADR-001-crdt-and-sync-server.md) |
+| **服务端框架与 WS** | `fastify` (5.x)、`@fastify/static` (11.x)、`ws` (8.x)、`pino` (10.x) | MIT | REST API、生产静态资源托管与 SPA 回退、二进制 WS 帧、64 KB `maxPayload` 硬限制、脱敏结构化日志 | [ADR-001](./adr/ADR-001-crdt-and-sync-server.md) |
 | **持久化** | `better-sqlite3` (13.x) + SQLite WAL | MIT | 单机无外部数据库进程、同步事务、RPO ≤ 3 s 与 `SIGTERM ≤ 5 s` | [ADR-002](./adr/ADR-002-storage-and-room-lifecycle.md) |
-| **前端与渲染** | React 19 + Vite 6 + Tailwind CSS v4 + Zustand | MIT | 增量 DOM + 双层 SVG 混合画布、严格 CSP 无内联样式属性 | [ADR-003](./adr/ADR-003-frontend-and-renderer.md) |
+| **前端与渲染** | React 19 + Vite 8 + Tailwind CSS v4 + Zustand | MIT | 增量 DOM + 双层 SVG 混合画布、严格 CSP 无内联样式属性 | [ADR-003](./adr/ADR-003-frontend-and-renderer.md) |
 | **反向代理** | Caddy v2 (`caddy:2-alpine`) | Apache-2.0 | 自动 HTTPS/WSS、`{remote_host}` 覆写 IP、RE2 脱敏日志与 7 天轮转 | [ADR-004](./adr/ADR-004-proxy-ratelimit-and-security.md) |
-| **测试与门禁** | Vitest + Testing Library + Playwright + ESLint + Prettier | MIT | 单测、集成测试、双浏览器上下文与多 IP 性能/安全自动化验收 | 阶段 2 |
+| **测试与门禁** | Vitest + Testing Library + Playwright + ESLint（含 `eslint-plugin-security`）+ Prettier + `gitleaks` / `pnpm audit` | MIT / Apache-2.0 | 单测、集成测试、双浏览器上下文与多 IP 性能/安全自动化验收、CI 密钥/SCA/轻量 SAST 与护栏 diff 检查 | 阶段 2 |
 
 ---
 
@@ -92,7 +92,7 @@ TieTie/
 │   │       │   ├── sqlite-store.ts   # SQLite WAL 初始化、双表 CRUD、容量查询、checkpoint
 │   │       │   └── migrations.ts     # 首启 auto_vacuum 设置与 Schema 版本迁移
 │   │       ├── rooms/
-│   │       │   ├── room-manager.ts   # 活跃房 LRU(≤200 且 ≤64MB)、全站/单房影子校验、双计时器落盘
+│   │       │   ├── room-manager.ts   # 活跃房 LRU(≤200 且 ≤16MiB)、全站/单房影子校验、双计时器落盘
 │   │       │   ├── dangling-gc.ts    # 加载与全员离场时的悬挂连线与孤儿表情清理
 │   │       │   └── ttl-sweeper.ts    # 定时闲置/空房短 TTL 巡检（豁免并续期存活 WS 房间）
 │   │       ├── security/
@@ -104,7 +104,7 @@ TieTie/
 │   │       └── ws/
 │   │           ├── ws-gateway.ts     # 握手门禁、5s 心跳、单帧/分片/ACK、Awareness 归属校验、8MB 背压
 │   │           └── chunk-reassembler.ts # 单连接限流分片重组器（≤4,259,840 B, ≤72片, 10s 超时）
-│   └── web/                      # React 19 + Vite 6 + Tailwind v4 客户端
+│   └── web/                      # React 19 + Vite 8 + Tailwind v4 客户端
 │       └── src/
 │           ├── styles/
 │           │   └── tokens.css        # 与 DESIGN_TOKENS.md 对齐的静态 CSS 类（兼容严格 CSP）
@@ -239,7 +239,7 @@ interface TieTieYDocRoot {
    - `roomId` 格式不匹配 `^[A-Za-z0-9_-]{16,64}$`，或 SQLite 中房间不存在/已超过有效 TTL（且当前无内存活跃连接）→ 立即 `ws.close(4404, 'ROOM_NOT_FOUND')`（**严禁自动建房**，且不查库短路非法格式）；
    - 当前 `ipKey` 跨房全局并发连接数已达 `32`（`IP_GLOBAL_CONN_LIMIT`），或 `(roomId, ipKey)` 并发连接数已达 `8`（`IP_ROOM_CONN_LIMIT`）→ 立即 `ws.close(4429, reason)`；
    - 当前 `roomId` 总并发连接数已达 `40` → 立即 `ws.close(4409, 'ROOM_FULL')`；
-   - 房间未在内存且触及 `activeRooms.size >= 200` 或活跃编码总字节 `>= 64 MB`，且无可淘汰的零连接闲置房间 → 立即 `ws.close(4503, 'SERVER_BUSY')`。
+   - 加载前按持久化快照与增量大小预留空间，在线写入前按预计增长和临时校验副本预留。加载或增长后须留足最大驻留房的一份校验副本空间；全进程串行分配校验副本。先淘汰闲置房；预算仍不足时返回 4503，客户端保留未确认改动。 新加载房间同时校验 200 房槽位。
 3. **注册连接与 `SESSION_READY` 门禁**：
    - 全部通过后在同一同步 tick 内加载（或复用内存）房间 `Y.Doc`、刷新 `last_active_at`、注册连接，并立即下发首帧：
      `0x04 CTRL { type: "SESSION_READY", isStorageFull, storageBytes, maxRoomStorageBytes, schemaVersion: 1, serverBuildId }`，随后发起 `y-protocols/sync` SyncStep1 双向握手与当前 Awareness 状态广播。
@@ -258,7 +258,7 @@ interface TieTieYDocRoot {
 | `4409` | `ROOM_FULL` | 房间已达 40 连接硬上限 | 停止自动重连，展示「房间人数已满，请稍后重试」 |
 | `4413` | `ROOM_STORAGE_FULL` / `STORAGE_CAPACITY_EXCEEDED` | 写入导致单房超 4 MB 或全站磁盘超 2048 MB 被服务端拒绝 | 停止原脏文档重传、提示本批未同步改动未能保存、解除对应 `beforeunload` 拦截、**销毁脏本地 `Y.Doc` 并用全新随机 `clientID` 重连拉取服务端权威全量快照**，进入满额只读保护态（仅允许删除释放空间） |
 | `4429` | `IP_ROOM_CONN_LIMIT` / `IP_GLOBAL_CONN_LIMIT` | 单 IP 同房已达 8 连接上限，或单 IP 全站已达 32 连接上限 | 停止自动重连，展示「当前设备连接数过多，请关闭多余标签页」 |
-| `4503` | `SERVER_BUSY` | 服务端 200 活跃房数或 64 MB 活跃内存字节预算均被在线房占满 | 展示「服务繁忙，请稍后重试」并提供手动重试按钮 |
+| `4503` | `SERVER_BUSY` | 加载或写入预留超出内存预算，或房间槽位耗尽 | 保留本地文档、未确认队列及离页保护，展示「服务繁忙，请稍后重试」并提供手动重试按钮 |
 
 ### 4.3 二进制帧信封、双向分片、写入确认（ACK）与 4 MB 满态协议
 
@@ -267,7 +267,7 @@ interface TieTieYDocRoot {
 | 帧类型字节（Byte 0） | 名称 | 方向 | 载荷结构与约束 |
 | :---: | :--- | :---: | :--- |
 | `0x01` | `SYNC` | 双向 | `[0x01][clientSeq: varUint][syncPayload]`<br>完整单帧 `y-protocols/sync` 消息，整帧 `≤ 65,536` bytes；C→S 方向中 `clientSeq = 0` 表示 SyncStep1（无需 ACK），`clientSeq ≥ 1` 为单调递增写批次号；S→C 方向固定 `0` |
-| `0x02` | `AWARENESS` | 双向 | `[0x02][awarenessPayload]`<br>`y-protocols/awareness` 状态帧，单帧硬限 `≤ 16,384` bytes；服务端校验连接首个声明的 `clientID` 归属（过滤/拒绝冒充或移除他人 `clientID`）；超频静默丢弃 |
+| `0x02` | `AWARENESS` | 双向 | `[0x02][awarenessPayload]`<br>`y-protocols/awareness` 状态帧，单帧硬限 `≤ 16,384` bytes；连接独占其首次声明的 Awareness `clientID`（尝试修改或移除他人状态直接丢弃）；超频瞬态帧静默丢弃。选中集将 UUID 的 16 字节原始值顺序拼接后做单次 base64url 编码（500 项占 `10,667` ASCII 字节，含元数据单帧 `≤ 16 KiB`），远端选中描边广播上限 500 项、单帧直发（不做多页版本缓存协议；本地选中与批量操作仍作用于完整选中集）。每个会话单独发送状态，新成员入房时服务端按会话逐帧回放。 |
 | `0x03` | `SYNC_CHUNK` | 双向 | `[0x03][clientSeq: varUint][transferId: varUint][chunkIndex: varUint][totalChunks: varUint][totalBytes: varUint][sliceBytes]`<br>分片发送阈值：`60,000` bytes（确保含头部单帧恒 `≤ 60,128 < 65,536` bytes） |
 | `0x04` | `CTRL` | Server → Client | `[0x04][utf8JsonBytes]`<br>UTF-8 JSON 控制对象（单帧 `≤ 4,096` bytes）：`SESSION_READY` / `ROOM_STORAGE_FULL` / `ROOM_WRITABLE` / `STORAGE_CAPACITY_EXCEEDED` |
 | `0x05` | `SYNC_ACK` | Server → Client | `[0x05][ackedSeq: varUint][serverTimeMs: varUint]`<br>对 C→S `clientSeq ≥ 1` 写批次的接收确认帧 |
@@ -285,7 +285,7 @@ interface TieTieYDocRoot {
   - **发送端超限处理（`len > 4,259,840` bytes）**：若客户端离线累积的 SyncStep2/Update 超过单次协议传输上限无法发出，客户端立即走与 `4413` 相同的本地拒写回同步路径——弹出「离线改动超过房间存储上限未能保存，已回同步至服务端最新状态」、解除对应 `beforeunload` 拦截、销毁脏本地 `Y.Doc`、关闭当前 WS 并以**全新随机 `clientID`** 重新连接拉取权威全量快照（AC-10 覆盖该边界测试）。
 - **服务端接收与安全护栏**：
   - **`ChunkReassembler`**：单连接同时仅允许 **1 个**未完成上行重组流；首片校验 `totalBytes ≤ 4,259,840`、`totalChunks ≤ 72`、`chunkIndex === 0`；后续片校验同 `transferId`、`chunkIndex` 严格递增、总字节精确匹配；单流超时 **10 s** 释放缓冲并以 `1008 PROTOCOL_ERROR` 关闭连接。
-  - **CRDT 解码与 `pendingStructs` 防护**：所有 `Y.applyUpdate`（含影子检验）均在 `try/catch` 中执行，应用后校验 `doc.store.pendingStructs === null && doc.store.pendingDs === null`；任何异常或缺失依赖更新直接丢弃不落盘不广播，并以 `1008 PROTOCOL_ERROR` 关闭该连接（杜绝被拒更新后的后续增量污染服务端快照）。
+  - **提交前校验**。每个写批次按房间串行处理。在从最新已接受快照构造的临时 Y.Doc 上应用完整更新，检查 pendingStructs 与 pendingDs 均为空，并校验容量。解码或依赖校验失败时销毁临时文档，返回 1008。通过后在同一同步调用中提交至 room.doc，再入队、广播并 ACK；使用磁盘预留的回收事务按下文先提交 SQLite，再更新内存并确认。
   - **下行背压控制**：每次 `ws.send()` 前检查 `ws.bufferedAmount`；若超过 `MAX_WS_BUFFERED_BYTES`（默认 `8,388,608` bytes = 8 MB），立即 `ws.terminate()` 释放慢消费者连接的内存占用。
 
 #### 4 MB / 全站容量影子校验与单人可恢复满态时序
@@ -310,13 +310,13 @@ sequenceDiagram
     Note over A,S: 任一成员（含单人房间内的 A）删除部分对象 → 服务端影子压缩校验通过<br/>若体积回落 < 3.8 MB 且全站未超限 → 清 is_full 并广播 ROOM_WRITABLE 恢复正常编辑
 ```
 
-- **避免高频全量 clone 与保持引用稳定**：
+- **容量估算与权威文档提交**：
   - 使用房间内存变量 `lastCompactBytes + bytesSinceCompact` 估算当前体积上界（而非 SQLite 未压缩表总大小），防止日志堆积误入影子路径；
-  - 进入临界区时若 `bytesSinceCompact > 0` 先对 `room.doc` 压缩刷新 `lastCompactBytes`；仅在真实逼近 `3.9 MB`、`is_full === true` 或全站磁盘逼近 `2048 MB` 时执行影子校验，并对单房高频并发写入做短窗微批合并校验（如 100 ms）；
+   - 每批预留临时文档预算；临界容量时按候选文档完整编码大小判定。每个连接的批次保持 FIFO。
   - 影子校验通过后直接对原 `room.doc` 执行 `Y.applyUpdate(room.doc, update)`，**绝不替换 `room.doc` 对象引用**，保持 Awareness、事件监听与连接引用稳定。
 - **满额只读保护态与单人房间恢复**：
   - 房间处于 `is_full = 1` 时，前端禁用一切新建、文本编辑、绘制、复制与拖拽修改操作，**仅保留删除画布对象（`Delete` / 快捷条删除）**以释放存储空间；
-  - 服务端在 `is_full = 1` 时对收到的更新执行影子压缩校验：只要压缩后体积 `≤ 4 MB` 且严格不大于当前压缩体积（同时满足全站磁盘预算），即放行删除并落盘；
+   - 单房满态仅放行经临时文档验证的删除。普通写入计入 64 MiB WAL 预留。全站达普通写入水位时，串行处理经影子校验确认缩小快照的删除：预估快照替换事务与 WAL 所需物理空间，在预留内提交快照、更新计数并清理增量；执行 checkpoint、增量 vacuum，再 checkpoint，按实际文件大小重算预算。回收完成且预算充足后恢复普通写入。提交前物理余量不足或事务回滚时保留原状态。提交后回收延迟则保持容量限制并重试 checkpoint。
   - 一旦压缩后体积回落至 `< 3.8 MB`（留 200 KB 滞回防抖动），服务端清除 `rooms.is_full` 并向同房广播 `0x04 CTRL { type: "ROOM_WRITABLE" }`；横幅上的「重新检查」按钮同时触发服务端按当前压缩体积重判并同步最新状态。
 
 ---
@@ -325,26 +325,26 @@ sequenceDiagram
 
 ### 5.1 个人隔离与双层 Undo/Redo（基于 Yjs 公开 API）
 
-经 `yjs@13.6.33` 源码核对与边界实测，采用 **`canvasUM` + 独立 `sessionUM` + `UndoController` 逻辑历史栈** 架构（仅调用 Yjs 公开 API，不直接修改 `undoStack`/`redoStack` 数组）：
+画布和文字共用一个按操作时间排序的逻辑历史栈。每条记录持有独立的 Y.UndoManager。
 
 1. **事务 Origin 与拖拽提交契约**：
-   - `ORIGIN_CANVAS`：单次新建、属性修改（色/字号/线型/标题/标签）、**拖拽结束（`pointerup`）单次提交**、**缩放结束（`pointerup`）单次提交**、`Ctrl+D` 复制、批量移动/删除、节点+级联连线删除、可见连线+同向隐藏重边原子删除；每次独立动作前后均调用 `canvasUM.stopCapturing()`，确保严格 1 步（拖拽过程本地直接操作 DOM ref，远端可选经 Awareness 10–15 Hz 同步轻量预览偏移，不写 CRDT，杜绝停顿拆步与位置历史膨胀）。
-   - `ORIGIN_TEXT_EDIT`：协作文本编辑会话期间的 `Y.Text` 增量修改。
+   - `ORIGIN_CANVAS` 类（每次画布动作分配唯一事务 origin，如 `canvas-op-${seq}`）：单次新建、属性修改（色/字号/线型/标题/标签）、**拖拽结束（`pointerup`）单次提交**、**缩放结束（`pointerup`）单次提交**、`Ctrl+D` 复制、批量移动/删除、节点+级联连线删除、可见连线+同向隐藏重边原子删除；每次独立动作创建专属 `canvasUM`（`captureTimeout: 0`）并在提交后立即 `removeTrackedOrigin(opOrigin)`，确保严格 1 步（拖拽过程本地直接操作 DOM ref，远端可选经 Awareness 10–15 Hz 同步轻量预览偏移，不写 CRDT，杜绝停顿拆步与位置历史膨胀）。
+   - `ORIGIN_TEXT_EDIT` 类（每次进入文本编辑态分配唯一会话 origin，如 `text-sess-${seq}`）：协作文本编辑会话期间的 `Y.Text` 增量修改。
    - `ORIGIN_REACTION` / `ORIGIN_REMOTE` / `ORIGIN_SYSTEM_GC`：均不在任何 `UndoManager` 的 `trackedOrigins` 中，绝不进入撤销栈。
 2. **实例隔离与 `scope` 规范**：
    - 顶层共享容器列表 `CANVAS_SCOPE = [yMeta, yZones, yElements, yArrows, yStrokes, yComments]`（顶层扁平 `yReactions` 排除在外）。
-   - `canvasUM = new Y.UndoManager(CANVAS_SCOPE, { trackedOrigins: new Set([ORIGIN_CANVAS]), captureTimeout: 500 })`，仅追踪 `ORIGIN_CANVAS`。
-   - `UndoController` 维护 `historyUndo` / `historyRedo` 逻辑栈（条目类型：`{ kind: 'canvas' }` 或 `{ kind: 'text-session', um: Y.UndoManager, nodeId: string }`），历史容量上限 **100 步**（淘汰栈底时调用 `text-session` 的 `um.destroy()` 卸载监听器）。
+   - 每次画布动作创建独立 canvasUM，只追踪本次事务的唯一 origin。提交后移除该 origin；有效步骤连同管理器一起入栈。
+   - historyUndo / historyRedo 保存操作类型及其管理器。新操作清空 redo，历史最多保留 100 步；丢弃或淘汰时销毁对应管理器。
 3. **文本编辑会话边界与成组撤回/重做（满足 AC-7）**：
-   - **进入编辑态（`enterTextEdit(nodeId, yText)`）**：新建该会话专属 `sessionUM = new Y.UndoManager(CANVAS_SCOPE, { trackedOrigins: new Set([ORIGIN_TEXT_EDIT]), captureTimeout: 500 })`（使用顶层 `CANVAS_SCOPE` 而非单个 `yText` 实例，保证节点经「删除 → 画布撤销恢复」重建内部 `Y.Text` 实例后仍可穿透 `followRedone` 正常撤回原文本会话），同时记录 `initialText = yText.toString()` 与 `hadRemoteEdit = false`（通过 `yText.observe` 监听 `!tr.local` 置位）。
+   - **进入编辑态（`enterTextEdit(nodeId, yText)`）**：分配本次会话唯一 `sessionOrigin = text-sess-${seq}`，新建专属 `sessionUM = new Y.UndoManager(CANVAS_SCOPE, { trackedOrigins: new Set([sessionOrigin]), captureTimeout: 500 })`（使用顶层 `CANVAS_SCOPE` 而非单个 `yText` 实例，保证节点经「删除 → 画布撤销恢复」重建内部 `Y.Text` 实例后仍可穿透 `followRedone` 正常撤回原文本会话），同时记录 `initialText = yText.toString()` 与 `hadRemoteEdit = false`（通过 `yText.observe` 监听 `!tr.local` 置位）。
    - **编辑态内 `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y`（`Ctrl/Cmd+Shift+Z`）**：拦截原生 undo 且不穿透画布栈，直接调用 `activeSessionUM.undo()` / `activeSessionUM.redo()`。因为 `activeSessionUM` 为本次会话新建且物理隔离，即使远端删除了本地刚输入的字符，撤销栈耗尽后也不可能越过会话起点撤回上一会话或画布操作。
    - **退出编辑态（`exitTextEdit(forceDiscard)`）**：
-     - 先调用 `sessionUM.removeTrackedOrigin(ORIGIN_TEXT_EDIT)`（停止追踪后续新会话输入）与 `sessionUM.clear(false, true)`（清除编辑态内残留的重做栈）；
+     - 先调用 `sessionUM.removeTrackedOrigin(sessionOrigin)`（停止追踪后续新会话输入）与 `sessionUM.clear(false, true)`（清除编辑态内残留的重做栈）；
      - 若 `forceDiscard === true`（目标元素被远端删除）、或 `!sessionUM.canUndo()`（空编辑或在编辑态内已全部撤销）、或 `(!hadRemoteEdit && yText.toString() === initialText)`（如输入 `X`、停顿超 500 ms 后退格删掉 `X` 的净零编辑），直接调用 `sessionUM.destroy()` 丢弃，不推入画布历史栈且不破坏既有 `historyRedo`；
-     - 否则清空 `historyRedo`（对其中的 `text-session` 仅调用 `um.destroy()`，**不调用 `um.clear()`** 以避免跨 `UndoManager` 清除同一 `Y.Text` 上其他存活历史项的 `keepItem` 保留标记），并将 `{ kind: 'text-session', um: sessionUM, nodeId }` 作为 1 个逻辑单元压入 `historyUndo`。
+     - 否则清空 `historyRedo`（对其中的所有历史记录仅调用 `um.destroy()`，**不调用 `um.clear()`** 以避免跨 `UndoManager` 清除同一共享容器上其他存活历史项的 `keepItem` 保留标记），并将 `{ kind: 'text-session', um: sessionUM, nodeId }` 作为 1 个逻辑单元压入 `historyUndo`。
    - **画布态 `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y`**：
      - 弹出 `historyUndo` / `historyRedo` 栈顶：
-       - 若为 `{ kind: 'canvas' }`：调用 `canvasUM.undo()` / `redo()`；若目标元素已被远端删除导致无有效变更（返回 `null`），安全跳过并顺延撤回上一个仍有效的本人步骤；
+       - 画布记录仅调用本条记录的管理器。若返回 null，丢弃该记录，再由逻辑栈选择下一条；生效后移到相反方向的栈。
        - 若为 `{ kind: 'text-session', um }`：循环执行 `while (um.canUndo()) um.undo()`（或 `while (um.canRedo()) um.redo()`）将整次编辑会话（含会话内多次停顿与撤销重做）作为**单一逻辑步**完整撤回或重做；若整次循环前后文本未产生任何净变更（例如并发编辑下的极端净零会话或目标已远端删除），销毁该项并顺延撤回上一个有效步骤。
    - **编辑态内目标被远端删除**：监听容器删除事件命中 `activeNodeId` 时，立即关闭编辑态、关闭快捷条、弹 Toast，并调用 `exitTextEdit(true)` 销毁当前 `sessionUM`，不残留历史也不复活已删元素。
 
@@ -359,7 +359,7 @@ sequenceDiagram
      - 若为非折叠选区（`selStart < selEnd`）：`relStart = createRelativePositionFromTypeIndex(yText, selStart, 0)`（绑定选区首字符，避免远端在选区前插字被误删），`relEnd = createRelativePositionFromTypeIndex(yText, selEnd, -1)`（绑定选区末字符右缘，避免远端在选区后插字被误删）。
    - **组合期间**：远端 `Y.Text` observer 触发时，Yjs CRDT 数据正常合并，但**冻结当前编辑节点的 DOM 回写**（置 `hasPendingRemoteRender = true`），且**不触发字符码点软上限截断**，确保系统输入法候选框与未上屏拼音不受干扰。
    - **`compositionend` 与跨浏览器提交时机（兼容 Safari）**：由于 Safari 中 `compositionend` 与最终 `input` 事件顺序不同于 Chromium，在 `compositionend` 标记待提交并在微任务 / 最终 `input` 落地后执行：
-     1) 基于冻结的 `baseDomText` 前缀 `selStart` 与后缀 `baseDomText.length - selEnd`，从当前 DOM 文本反推本次上屏纯文本 `composedText`（不依赖有浏览器差异的 `CompositionEvent.data`）；
+      1) 最终 input 落地后比较 DOM 与 baseDomText。组合取消或文本未变时，直接显示最新共享文本并恢复选区，结束本次处理。其余情况按基线选区前后缀提取 composedText。
      2) 调用 `Y.createAbsolutePositionFromRelativePosition` 将 `relStart` / `relEnd` 映射至最新 `yText` 的绝对位置 `[mappedStart, mappedEnd]`（`mappedEnd = max(mappedStart, absEnd)`）；
      3) 在单个 `ORIGIN_TEXT_EDIT` 事务中仅对 `[mappedStart, mappedEnd]` 执行删除并插入 `composedText`（已在 `yjs@13.6.33` 实测确认：初始 `ab` 选 `a` 替 `Z` 期间远端前插 `R` 收敛为 `RZb`、后插 `Q` 收敛为 `ZQb`、远端删 `a` 收敛为 `Zb`；注：若跨多字选区替换期间远端恰好在选区内部插字，替换选区将覆盖该区间，属协同替换选区的已知预期语义）；
      4) 按 Unicode 码点检查软上限，若因本次本地上屏超限仅截断本次溢出尾部并轻提示；
@@ -410,7 +410,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   storage_bytes  INTEGER NOT NULL,          -- snapshot.byteLength + SUM(pending room_updates)
   is_full        INTEGER NOT NULL DEFAULT 0,-- 4MB 满额只读保护态标记（0/1）
   has_connected  INTEGER NOT NULL DEFAULT 0,-- 是否曾有合法 WS 成功连接（用于空房短 TTL 判定）
-  object_count   INTEGER NOT NULL DEFAULT 0,-- 有效非悬挂对象近似计数（用于空房短 TTL 判定）
+  object_count   INTEGER NOT NULL DEFAULT 0,-- 有效非悬挂对象计数（用于空房短 TTL 判定）
   created_at     INTEGER NOT NULL,          -- Unix 毫秒时间戳
   last_active_at INTEGER NOT NULL           -- WS 建连/写入/断开/巡检活跃续期更新，GET 不更新
 );
@@ -431,10 +431,10 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 
 | 机制 | 关键参数与触发条件 | 一致性与性能保障 |
 | :--- | :--- | :--- |
-| **常规增量落盘** | `FLUSH_DEBOUNCE_MS = 500`，`FLUSH_MAX_WAIT_MS = 1500`（首次入队启动，后续写入不重置） | 持续写入下 `max-wait (1.5 s) + 事务写盘 (< 0.1 s) ≤ 3.0 s`，满足 `SIGKILL` RPO ≤ 3 s（AC-9）；触及 `meta.title` 时经 `normalizeTitle()` 截断至 ≤ 100 码点后同事务更新 `rooms.title` |
+| **常规增量落盘** | 短防抖 500 ms，首次入队启动 1500 ms 硬计时器 | 同一事务追加增量、更新 storage_bytes、object_count 与受影响的标题摘要。停机刷盘沿用同一事务规则。持续写入的硬杀恢复目标为 RPO ≤ 3 s。 |
 | **兼容压缩** | 增量 `≥ 50` 行或 `≥ 256 KB`、全员离场、逼近 `3.9 MB`、内存卸载前 | 内存中的 `room.doc` 已启用 `{ gc: true }`，直接调用 `Y.encodeStateAsUpdate(room.doc)` 生成紧凑快照（冷加载历史回放后亦同）；单事务更新 `rooms.snapshot` + `title` + `storage_bytes` + `object_count` 并清空 `room_updates`；保留 `DeleteSet`/`StateVector` 兼容离线合并 |
 | **优雅停机** | 捕获 `SIGTERM`/`SIGINT`，Compose 配置 `stop_grace_period: 15s` | 停接新连接 → 广播 WS `1001` → 取消定时器同步刷清全部脏队列 → `PRAGMA wal_checkpoint(TRUNCATE)` → 关闭库退出，全过程目标 `≤ 5 s`（0 丢失） |
-| **内存双上限 LRU** | `MAX_ACTIVE_ROOMS_IN_MEMORY = 200` 且活跃编码总字节 **`MAX_ACTIVE_ROOMS_BYTES_MB = 64`**，零连接闲置 `ROOM_MEMORY_IDLE_MS = 60000` | 基于 `yjs@13.6.33` 实测：标准 500 对象编码 `272.4 KB` / 堆 `2.83 MB`（`~10.6×`），极端交替碎片编码 `476.9 KB` / 堆 `24.54 MB`（`~52.7×`）。双上限保证常规房可装满 200 房，同时把极端 4 MB 碎片房常驻数限制在 ~16 房以内；配合 Compose `mem_limit: 2g` 与 `NODE_OPTIONS=--max-old-space-size=1536` 守住 4 GB 宿主内存边界。超限时立即驱逐最久闲置零连接房，全活跃返回 `4503` |
+| **内存预算** | 200 房，驻留与临时文档合计初始预算 16 MiB 编码字节 | 加载前按持久化快照与增量大小预留空间，在线写入前按预计增长和临时校验副本预留。加载或增长后须留足最大驻留房的一份校验副本空间；全进程串行分配校验副本。先淘汰闲置房；预算仍不足时返回 4503，客户端保留未确认改动。 在 2 GiB 容器以碎片文档验证峰值 RSS 与堆余量后确定发布配置。 |
 | **全站容量硬护栏** | `MAX_TOTAL_ROOMS = 5000`，`MAX_STORAGE_MB = 2048`（含 `WAL_RESERVE_MB = 64` 预留） | **双重拦截**：① `POST /api/rooms` 建房前校验总房数与全站总占用（db+wal+shm+内存待落盘+WAL 预留），超限返 `503` 且绝不删旧房；② **已有房间接受增量写入前同样校验全站剩余预算**，超限时拒绝扩容写入（返 `4413`），仅放行可缩小体积的删除操作，防止已有房间写穿全站 2048 MB |
 | **闲置与空房 TTL 巡检** | `ROOM_IDLE_TTL_DAYS = 30`（`0` 关闭全部自动清理），`EMPTY_ROOM_TTL_HOURS = 24`（空房短 TTL），`SWEEPER_INTERVAL_MS = 3600000`；测试态支持 `ROOM_IDLE_TTL_SECONDS` 与注入时钟 | 巡检优先按 `EMPTY_ROOM_TTL_HOURS` 清理 `has_connected = 0 OR object_count = 0` 的长期空房，按 `ROOM_IDLE_TTL_DAYS` 清理常规闲置房；批量删行后按需执行 `PRAGMA incremental_vacuum(256)` 归还磁盘页 |
 
@@ -459,7 +459,7 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | **欺骗 / 跨站劫持（S）** | 恶意网页利用浏览器自动发 WS 握手连入已知房间（CSWSH）；伪造 `X-Forwarded-For` 绕过 IP 限流；恶意连接发送伪造他人 `clientID` 的 Awareness 帧篡改或移除他人光标 | WS 握手强校验 `Origin` 精确白名单；Caddy 覆写 `X-Real-IP = {remote_host}`，App 仅信任 `TRUSTED_PROXY_CIDRS`；IPv6 `/64` 归一；服务端绑定并校验每条连接的 Awareness `clientID` 归属 | AC-10 |
 | **篡改 / 注入（T）** | 恶意文本写入 `<img onerror=...>`、粘贴富文本 HTML、CRDT 注入非法色值/CSS、`NaN`/超大坐标、`>1000` 画笔点、超长标题撑爆 GET 响应、双向覆写字符欺骗昵称 | 全量纯文本渲染（无 `innerHTML`）、强制纯文本粘贴、共享模块全字段读时规范化、服务端 `rooms.title` 写入前截断规范化、严格 CSP（无 `unsafe-inline`/`unsafe-eval`、`style-src-attr 'none'`）、昵称剥离控制与 Bidi 字符 | AC-10 |
 | **信息泄露（I）** | `roomId` 通过 `Referer` 外泄或明文落入代理访问/错误日志、Fastify 请求日志；利用 400 vs 404 探测格式规则或暴力枚举房间 | `roomId` ≥ 128 bit CSPRNG；全站 `Referrer-Policy: no-referrer`；Caddy 访问日志与默认错误日志双配置 RE2 脱敏与 7 天轮转；Fastify 关闭默认请求日志（`disableRequestLogging: true`）并仅记加盐截断哈希；非法格式统一返回 `404`/`4404`；`GET /api/rooms/:id` 限流且不自动建房 | AC-1, AC-10 |
-| **拒绝服务（D）** | 高频建空房占满 5000 配额 30 天；已有房间扩容写穿 2048 MB；极端碎片文档 OOM；慢客户端不读下行撑爆内存；发送超大单帧/多路分片/缺失依赖更新；单 IP 跨房开 200 房占满内存槽位 | 全站 `5000` 房 / `2048 MB`（建房与写入双检验 + `64 MB` WAL 预留）/ 空房 24h 短 TTL；内存 `200` 房与 `64 MB` 编码字节双上限 + `mem_limit: 2g`；单 IP 单房 8 / 全局 32 连接上限与单房 40 连接上限；`ws.maxPayload = 64 KB`（`1009`）；单连接 1 路重组流（≤ `4,259,840` B, 10 s）；`pendingStructs` 检出即断（`1008`）；下行 `ws.bufferedAmount > 8 MB` 强制断连；Awareness 静默丢弃、Sync 超频断连（`1008`）；单房 4 MB 影子校验拒写（`4413`） | AC-10 |
+| **拒绝服务（D）** | 高频建空房占满 5000 配额 30 天；已有房间扩容写穿 2048 MB；极端碎片文档 OOM；慢客户端不读下行撑爆内存；发送超大单帧/多路分片/缺失依赖更新；单 IP 跨房开 200 房占满内存槽位 | 全站 `5000` 房 / `2048 MB`（建房与写入双检验 + `64 MB` WAL 预留）/ 空房 24h 短 TTL；内存 `200` 房与 `16 MiB` 编码字节双上限 + `mem_limit: 2g`；单 IP 单房 8 / 全局 32 连接上限与单房 40 连接上限；`ws.maxPayload = 64 KB`（`1009`）；单连接 1 路重组流（≤ `4,259,840` B, 10 s）；`pendingStructs` 检出即断（`1008`）；下行 `ws.bufferedAmount > 8 MB` 强制断连；Awareness 静默丢弃、Sync 超频断连（`1008`）；单房 4 MB 影子校验拒写（`4413`） | AC-10 |
 | **已接受风险（个人项目档）** | 链接持有者恶意清空或涂鸦白板 | 免登录链接协作下明确接受（[SPEC.md](./SPEC.md) §4.4）；公网作品集入口指向 `/` 按需自建隔离房间，配合宿主机每日在线备份用于灾备 | — |
 
 ---
@@ -472,6 +472,7 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | :--- | :--- | :--- |
 | `NODE_ENV` | `production` | 运行模式（`development` / `test` / `production`） |
 | `PORT` | `3000` | App 容器内网监听端口（不暴露宿主机） |
+| `SITE_ADDRESS` | `:80` | Caddy 站点入口地址（本地开发与 CI 为 `:80`；公网生产改为域名以自动开启 Let's Encrypt HTTPS/WSS） |
 | `PUBLIC_ORIGIN` | `http://localhost:8080` | 站点公网主 Origin，用于 CSP `connect-src` 与默认允许来源 |
 | `ALLOWED_ORIGINS` | *（默认取 `PUBLIC_ORIGIN`）* | WS 握手允许的 Origin 精确白名单（支持逗号分隔多值） |
 | `TRUSTED_PROXY_CIDRS` | `172.28.0.0/24,127.0.0.1/32,::1/128` | 允许信任 `X-Real-IP` 的反代网段白名单 |
@@ -484,7 +485,7 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | `FLUSH_MAX_WAIT_MS` | `1500` | 增量写盘最大等待上限（ms，不随连续写入重置，保障 RPO ≤ 3 s） |
 | `ROOM_MEMORY_IDLE_MS` | `60000` | 零连接房间从内存卸载前的闲置窗口（ms） |
 | `MAX_ACTIVE_ROOMS_IN_MEMORY` | `200` | 内存活跃房间数硬上限 |
-| `MAX_ACTIVE_ROOMS_BYTES_MB` | `64` | 内存活跃房间编码总字节硬上限（MB，防碎片文档 OOM） |
+| `MAX_ACTIVE_ROOMS_BYTES_MB` | `16` | 驻留、预计增长及临时文档共用的编码预算（MiB），发布前在目标容器校准 |
 | `MAX_TOTAL_ROOMS` | `5000` | 全站总房间数硬上限 |
 | `MAX_STORAGE_MB` | `2048` | 数据目录磁盘占用硬上限（MB，建房与写入双校验） |
 | `WAL_RESERVE_MB` | `64` | 全站磁盘预算为 SQLite WAL 预留的安全缓冲（MB） |
@@ -508,10 +509,10 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 
 ## 9. 阶段 1 准出与后续阶段交接清单
 
-- **待终审确认项（阶段 1 准出条件）**：
-  1. 技术选型与 4 份 ADR 结论：Yjs + 自建 Fastify/`ws` 同步服务端、SQLite WAL (`better-sqlite3`)、React 19 + 增量 DOM+SVG（经 4× CPU 节流 Spike 实测）、Caddy v2 反代与严格 CSP；
-  2. 数据模型与并发机制（§3.1 扁平化 `reactions` 与服务端建房预初始化 `meta`、§5.1 实测通过的 `canvasUM` + 独立 `sessionUM` 逻辑栈、§5.2 `RelativePosition` 中文 IME 锚定）；
-  3. 协议与容错契约（§4 统一 `404`/`4404`、WS 升级后业务关闭码 `4404/4409/4413/4429/4503`、64 KB FIFO 分片重组、`0x05 SYNC_ACK`、4 MB / 全站 2048 MB 影子校验与单人可恢复满额保护态）；
-  4. 安全边界、内存双上限与环境变量基线（§6–§8）。
-- **经确认后进入阶段 2**：初始化 Monorepo、依赖锁文件（依赖清单先确认）、`.env.example`、Docker Compose + Caddyfile + Dockerfile、ESLint/Prettier/Typecheck/Vitest/Playwright/安全扫描 CI 门禁与精简 `AGENTS.md`。
+- **阶段 1 准出确认（已签核）**：
+  1. 技术选型与 4 份 ADR 结论已确认：Yjs + 自建 Fastify/`ws` 同步服务端、SQLite WAL (`better-sqlite3`)、React 19 + Vite 8 + 增量 DOM+SVG（经本机 4× CPU 本地渲染与双端同步 `p95 ≤ 200 ms` Spike 实测确认）、Caddy v2 反代（环境变量切换本地 8080 / 公网自动 HTTPS）与严格 CSP；
+  2. 数据模型与并发机制已确认（§3.1 扁平化 `reactions` 与服务端建房预初始化 `meta`、§5.1 逐操作独立 `canvasUM` + 独立 `sessionUM` 逻辑栈、§5.2 `RelativePosition` 中文 IME 锚定与取消组合保护）；
+  3. 协议与容错契约已确认（§4 统一 `404`/`4404`、WS 升级后业务关闭码 `4404/4409/4413/4429/4503`、16B UUID base64url 单帧 500 项选集与逐会话回放、64 KB FIFO 分片重组、`0x05 SYNC_ACK`、每批临时文档校验、4 MB / 全站 2048 MB 满态恢复与单人可恢复保护态）；
+  4. 安全边界、`16 MiB` 内存共享预算、环境变量基线（§6–§8）及 §1.2 全部依赖清单均已确认审批。
+- **阶段 2 范围（立即展开）**：初始化 Monorepo、依赖锁文件、`.env.example`、Docker Compose（本地 + 生产覆写）+ Caddyfile + Dockerfile + 在线备份脚本、本地 `pnpm check` + GitHub Actions 全套轻量门禁（含 `gitleaks`、Docker 构建冒烟、PR 护栏 diff 检查与 `CODEOWNERS`）及精简 `AGENTS.md`。
 - **阶段 3 按 `SPEC.md` §7.2 拆解 `docs/TASKS.md`**：按 M1 → M2（P0/P1）→ M3 垂直切片落地。

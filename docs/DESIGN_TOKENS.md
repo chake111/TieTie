@@ -1,6 +1,6 @@
 # 贴贴板（TieTie）设计 Token 与渲染常量清单
 
-- **文档状态**：阶段 1 修订版（待终审确认）
+- **文档状态**：阶段 1 已确认
 - **关联文档**：[SPEC.md](./SPEC.md) §2.3–§2.4、§4.4 | [ARCHITECTURE.md](./ARCHITECTURE.md) §3 | [ADR-003](./adr/ADR-003-frontend-and-renderer.md)
 - **源码落地位置**：`packages/shared/src/tokens.ts`（常量与白名单）与 `apps/web/src/styles/tokens.css`（静态 CSS 类，兼容严格 CSP）
 
@@ -114,7 +114,7 @@ CRDT 共享文档中**只存储语义键名**，渲染层通过读时规范化�
 | 4 | 箭头端头与自由画笔层（SVG Top） | `40` | 箭头端头在先，自由画笔在后（按 `id` 字典序） |
 | 5 | 连线中点文字标签层（Labels） | `50` | 按可见连线 `id` 字典序 |
 | 6 | 批注气泡层（Comments） | `60` | 按 `createdAt` 升序，同值按 `id` 字典序 |
-| 7 | 远端光标、飘浮表情与框选矩形层 | `70` | 光标按 `clientId` 渲染，选框置顶于该层 |
+| 7 | 远端光标、飘浮表情与框选矩形层 | `70` | 头像、光标和选中描边按每个连接的 Awareness clientID 渲染；浏览器持久 clientId 用于署名与表情去重，选框置顶于该层 |
 | Chrome | 悬浮快捷条 / 顶底工具栏 / 横幅 / Toast | `100` / `110` / `115` / `120` | 屏幕坐标空间，不受画布缩放影响 |
 
 ---
