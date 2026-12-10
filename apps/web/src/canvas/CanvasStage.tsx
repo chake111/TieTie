@@ -1,0 +1,503 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type PointerEvent,
+} from "react";
+import { useStore } from "zustand";
+import * as Y from "yjs";
+import {
+  OBJECT_SIZES,
+  selectVisibleArrows,
+  VIEWPORT_ZOOM,
+  WORLD_MAX,
+  WORLD_MIN,
+  type NormalizedRoom,
+} from "@tietie/shared";
+import type { Identity } from "../store/identity-store";
+import type { RoomUiStore, Tool, Viewport } from "../store/ui-store";
+import type { UndoController } from "../sync/undo-controller";
+import {
+  addArrow,
+  addNote,
+  clamp,
+  deleteSelection,
+  roomHasSpace,
+  updateNoteGeometry,
+  type Box,
+  type Point,
+} from "./actions";
+import { ArrowsLayer } from "./layers/ArrowsLayer";
+import { ElementsLayer, paintNote, type Corner } from "./layers/ElementsLayer";
+import { ViewportController } from "./ViewportController";
+
+type PanGesture = {
+  kind: "pan";
+  pointerId: number;
+  origin: Point;
+  viewport: Viewport;
+};
+type NoteGesture = {
+  kind: "move" | "resize";
+  pointerId: number;
+  id: string;
+  origin: Point;
+  original: Box;
+  current: Box;
+  zoom: number;
+  corner: Corner | undefined;
+  moved: boolean;
+};
+type Gesture = PanGesture | NoteGesture;
+
+interface CanvasStageProps {
+  doc: Y.Doc;
+  view: NormalizedRoom;
+  undo: UndoController;
+  ui: RoomUiStore;
+  identity: Identity;
+  objectLimit: number;
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+const keys = new Map<string, Tool>([
+  ["v", "select"],
+  ["h", "hand"],
+  ["n", "note"],
+  ["l", "arrow"],
+]);
+
+function pointAt(event: PointerEvent): Point {
+  return { x: event.clientX, y: event.clientY };
+}
+
+function resize(box: Box, dx: number, dy: number, corner: Corner): Box {
+  const left = corner.endsWith("w");
+  const top = corner.startsWith("n");
+  const {
+    min: [minW, minH],
+    max: [maxW, maxH],
+  } = OBJECT_SIZES.sticky;
+  const w = clamp(box.w + (left ? -dx : dx), minW, maxW);
+  const h = clamp(box.h + (top ? -dy : dy), minH, maxH);
+  return {
+    x: clamp(left ? box.x + box.w - w : box.x, WORLD_MIN, WORLD_MAX),
+    y: clamp(top ? box.y + box.h - h : box.y, WORLD_MIN, WORLD_MAX),
+    w,
+    h,
+  };
+}
+
+export function CanvasStage({
+  doc,
+  view,
+  undo,
+  ui,
+  identity,
+  objectLimit,
+  canEdit,
+  canDelete,
+}: CanvasStageProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<ViewportController | null>(null);
+  const redrawArrows = useRef<((id?: string) => void) | null>(null);
+  const gestureRef = useRef<Gesture | undefined>(undefined);
+  const spacePressed = useRef(false);
+  const nodes = useRef(new Map<string, HTMLElement>());
+  const ids = useRef(new WeakMap<Element, string>());
+  const observer = useRef<ResizeObserver | undefined>(undefined);
+  const tool = useStore(ui, (state) => state.tool);
+  const selected = useStore(ui, (state) => state.selected);
+  const arrowStart = useStore(ui, (state) => state.arrowStart);
+  const editing = useStore(ui, (state) => state.editing);
+  const zoom = useStore(ui, (state) => state.viewport.zoom);
+
+  const notes = useMemo(
+    () =>
+      [...view.elements.values()]
+        .filter(({ type }) => type === "sticky")
+        .sort(
+          (left, right) =>
+            left.zIndex - right.zIndex || (left.id < right.id ? -1 : 1),
+        ),
+    [view.elements],
+  );
+  const arrows = useMemo(
+    () =>
+      selectVisibleArrows(view.arrows.values()).filter(
+        ({ fromId, toId }) =>
+          view.elements.get(fromId)?.type === "sticky" &&
+          view.elements.get(toId)?.type === "sticky",
+      ),
+    [view.arrows, view.elements],
+  );
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const world = worldRef.current;
+    if (!stage || !world) return;
+    const viewport = new ViewportController(
+      stage,
+      world,
+      ui.getState().viewport,
+      (value) => ui.setState({ viewport: value }),
+    );
+    viewportRef.current = viewport;
+    const resize = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const id = ids.current.get(target);
+        if (id) redrawArrows.current?.(id);
+      }
+    });
+    observer.current = resize;
+    for (const node of nodes.current.values()) resize.observe(node);
+    return () => {
+      resize.disconnect();
+      observer.current = undefined;
+      viewport.destroy();
+      viewportRef.current = null;
+      gestureRef.current = undefined;
+    };
+  }, [ui]);
+
+  const registerNote = useCallback((id: string, node: HTMLElement | null) => {
+    const previous = nodes.current.get(id);
+    if (previous) {
+      observer.current?.unobserve(previous);
+      ids.current.delete(previous);
+    }
+    if (node) {
+      nodes.current.set(id, node);
+      ids.current.set(node, id);
+      observer.current?.observe(node);
+    } else {
+      nodes.current.delete(id);
+    }
+  }, []);
+
+  const boxFor = useCallback(
+    (id: string): Box | undefined => {
+      const gesture = gestureRef.current;
+      const position =
+        gesture && gesture.kind !== "pan" && gesture.id === id
+          ? gesture.current
+          : view.elements.get(id);
+      if (!position) return undefined;
+      const { x, y, w, h } = position;
+      return {
+        x,
+        y,
+        w,
+        h: Math.max(h, nodes.current.get(id)?.offsetHeight ?? 0),
+      };
+    },
+    [view.elements],
+  );
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent): void {
+      const target = event.target;
+      if (
+        undo.isEditing ||
+        (target instanceof HTMLElement &&
+          target.closest("input, textarea, [contenteditable='plaintext-only']"))
+      )
+        return;
+      if (event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey || event.metaKey) {
+        if (canEdit && (key === "z" || key === "y")) {
+          event.preventDefault();
+          if (key === "y" || event.shiftKey) undo.redo();
+          else undo.undo();
+        }
+        return;
+      }
+      if (key === " " && !(target instanceof HTMLButtonElement)) {
+        event.preventDefault();
+        spacePressed.current = true;
+        return;
+      }
+      if (key === "escape") {
+        ui.setState({
+          tool: "select",
+          selected: undefined,
+          arrowStart: undefined,
+          editing: undefined,
+        });
+        return;
+      }
+      const current = ui.getState().selected;
+      if (canDelete && current && (key === "delete" || key === "backspace")) {
+        event.preventDefault();
+        deleteSelection(doc, undo, current);
+        ui.setState({ selected: undefined, arrowStart: undefined });
+        return;
+      }
+      const next = keys.get(key);
+      if (next && (canEdit || next === "select" || next === "hand")) {
+        event.preventDefault();
+        ui.setState({ tool: next, arrowStart: undefined });
+      }
+    }
+
+    function releaseSpace(event: KeyboardEvent): void {
+      if (event.key === " ") spacePressed.current = false;
+    }
+    function clearSpace(): void {
+      spacePressed.current = false;
+    }
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", releaseSpace);
+    window.addEventListener("blur", clearSpace);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", releaseSpace);
+      window.removeEventListener("blur", clearSpace);
+    };
+  }, [canDelete, canEdit, doc, ui, undo]);
+
+  function onStagePress(event: PointerEvent<HTMLDivElement>): void {
+    const viewport = viewportRef.current;
+    if (!viewport || gestureRef.current) return;
+    const state = ui.getState();
+    if (
+      event.button === 1 ||
+      (event.button === 0 && (spacePressed.current || state.tool === "hand"))
+    ) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      gestureRef.current = {
+        kind: "pan",
+        pointerId: event.pointerId,
+        origin: pointAt(event),
+        viewport: viewport.value,
+      };
+      return;
+    }
+    if (event.button !== 0 || event.target !== event.currentTarget) return;
+    if (state.tool === "note" && canEdit) {
+      const id = addNote(
+        doc,
+        undo,
+        viewport.screenToWorld(pointAt(event)),
+        identity,
+        objectLimit,
+      );
+      if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+      else ui.setState({ tool: "select", selected: { kind: "element", id } });
+    } else {
+      ui.setState({ selected: undefined, arrowStart: undefined });
+    }
+  }
+
+  const onNotePress = useCallback(
+    (id: string, event: PointerEvent<HTMLElement>, corner?: Corner) => {
+      if (event.button !== 0 || spacePressed.current || gestureRef.current)
+        return;
+      const state = ui.getState();
+      if (state.tool === "hand" || state.tool === "note") return;
+      event.stopPropagation();
+
+      if (state.tool === "arrow") {
+        if (!canEdit) return;
+        if (!state.arrowStart) {
+          ui.setState({ arrowStart: id, selected: { kind: "element", id } });
+          return;
+        }
+        if (state.arrowStart === id) return;
+        if (!roomHasSpace(doc, objectLimit)) {
+          ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+          return;
+        }
+        const connection = addArrow(
+          doc,
+          undo,
+          state.arrowStart,
+          id,
+          objectLimit,
+        );
+        if (connection)
+          ui.setState({
+            tool: "select",
+            arrowStart: undefined,
+            selected: { kind: "arrow", id: connection },
+          });
+        else ui.setState({ toast: "这两个便签已有同向连线" });
+        return;
+      }
+
+      ui.setState({ selected: { kind: "element", id } });
+      const stage = stageRef.current;
+      const viewport = viewportRef.current;
+      const note = view.elements.get(id);
+      if (!canEdit || !stage || !viewport || !note) return;
+      const { x, y, w, h } = note;
+      const original = { x, y, w, h };
+      gestureRef.current = {
+        kind: corner ? "resize" : "move",
+        id,
+        pointerId: event.pointerId,
+        origin: pointAt(event),
+        original,
+        current: original,
+        zoom: viewport.value.zoom,
+        corner,
+        moved: false,
+      };
+    },
+    [canEdit, doc, objectLimit, ui, undo, view.elements],
+  );
+
+  function onMove(event: PointerEvent<HTMLDivElement>): void {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const dx = event.clientX - gesture.origin.x;
+    const dy = event.clientY - gesture.origin.y;
+    if (gesture.kind === "pan") {
+      viewportRef.current?.pan(
+        gesture.viewport.x + dx,
+        gesture.viewport.y + dy,
+      );
+      return;
+    }
+    if (!gesture.moved) {
+      if (Math.hypot(dx, dy) < 3) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      gesture.moved = true;
+    }
+    const original = gesture.original;
+    gesture.current = gesture.corner
+      ? resize(original, dx / gesture.zoom, dy / gesture.zoom, gesture.corner)
+      : {
+          ...original,
+          x: clamp(original.x + dx / gesture.zoom, WORLD_MIN, WORLD_MAX),
+          y: clamp(original.y + dy / gesture.zoom, WORLD_MIN, WORLD_MAX),
+        };
+    const node = nodes.current.get(gesture.id);
+    if (node) paintNote(node, gesture.current);
+    redrawArrows.current?.(gesture.id);
+  }
+
+  function finishGesture(
+    event: PointerEvent<HTMLDivElement>,
+    commit: boolean,
+  ): void {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    gestureRef.current = undefined;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (gesture.kind === "pan" || !gesture.moved) return;
+    const note = view.elements.get(gesture.id);
+    if (!note) return;
+    if (commit && canEdit) {
+      const { x, y } = gesture.current;
+      const geometry = gesture.kind === "move" ? { x, y } : gesture.current;
+      updateNoteGeometry(doc, undo, gesture.id, geometry);
+    } else {
+      const node = nodes.current.get(gesture.id);
+      if (node) paintNote(node, note);
+      redrawArrows.current?.(gesture.id);
+    }
+  }
+
+  const editNote = useCallback(
+    (id: string) => {
+      if (ui.getState().tool === "select") {
+        ui.setState({
+          selected: { kind: "element", id },
+          editing: { root: "elements", id },
+        });
+      }
+    },
+    [ui],
+  );
+  const finishEdit = useCallback(
+    () => ui.setState({ editing: undefined }),
+    [ui],
+  );
+  const reportLimit = useCallback(
+    () => ui.setState({ toast: "便签正文最多 2000 个字符" }),
+    [ui],
+  );
+
+  return (
+    <section className="canvas-workspace">
+      <div
+        ref={stageRef}
+        role="region"
+        aria-label="白板画布"
+        className={`canvas-viewport tool-${tool}`}
+        onPointerDown={onStagePress}
+        onPointerMove={onMove}
+        onPointerUp={(event) => finishGesture(event, true)}
+        onPointerCancel={(event) => finishGesture(event, false)}
+        onLostPointerCapture={(event) => finishGesture(event, false)}
+      >
+        <div ref={worldRef} className="canvas-world">
+          <div className="world-layer-pane layer-zones" />
+          <ArrowsLayer
+            arrows={arrows}
+            boxFor={boxFor}
+            redrawRef={redrawArrows}
+            selectedId={selected?.kind === "arrow" ? selected.id : undefined}
+            onSelect={(id) => {
+              if (tool !== "select" || spacePressed.current) return false;
+              ui.setState({ selected: { kind: "arrow", id } });
+              return true;
+            }}
+          />
+          <ElementsLayer
+            notes={notes}
+            selectedId={selected?.kind === "element" ? selected.id : undefined}
+            arrowStart={arrowStart}
+            editingId={editing?.root === "elements" ? editing.id : undefined}
+            canEdit={canEdit}
+            undo={undo}
+            onRegister={registerNote}
+            onPress={onNotePress}
+            onEdit={editNote}
+            onExit={finishEdit}
+            onLimit={reportLimit}
+          />
+          <div className="world-layer-pane layer-labels" />
+          <div className="world-layer-pane layer-comments" />
+          <div className="world-layer-pane layer-awareness" />
+        </div>
+      </div>
+      <div className="zoom-controls" role="group" aria-label="视口缩放">
+        <button
+          type="button"
+          aria-label="缩小"
+          onClick={() => viewportRef.current?.zoomBy(-VIEWPORT_ZOOM.buttonStep)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          aria-label="自适应全览"
+          onClick={() =>
+            viewportRef.current?.fit(
+              notes.flatMap(({ id }) => boxFor(id) ?? []),
+            )
+          }
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          type="button"
+          aria-label="放大"
+          onClick={() => viewportRef.current?.zoomBy(VIEWPORT_ZOOM.buttonStep)}
+        >
+          ＋
+        </button>
+      </div>
+    </section>
+  );
+}

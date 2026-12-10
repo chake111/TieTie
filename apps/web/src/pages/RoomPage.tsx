@@ -1,0 +1,260 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
+import type * as Y from "yjs";
+import {
+  getRoomRoots,
+  MAX_OBJECTS_SOFT_CAP,
+  normalizeRoom,
+  normalizeTitle,
+  UNTITLED_BOARD,
+  type NormalizedRoom,
+  type StickyColor,
+} from "@tietie/shared";
+import { CanvasStage } from "../canvas/CanvasStage";
+import { changeNoteColor, deleteSelection } from "../canvas/actions";
+import { BottomToolbar } from "../components/BottomToolbar";
+import { QuickActionBar } from "../components/QuickActionBar";
+import { StatusBanner } from "../components/StatusBanner";
+import { Toast } from "../components/Toast";
+import { TopBar } from "../components/TopBar";
+import { identityStore, rememberRoom } from "../store/identity-store";
+import { createRoomUiStore } from "../store/ui-store";
+import { SyncClient } from "../sync/sync-client";
+import { UndoController } from "../sync/undo-controller";
+import { NotFoundPage } from "./NotFoundPage";
+
+interface Room {
+  doc: Y.Doc;
+  undo: UndoController;
+  view: NormalizedRoom;
+}
+
+function roomSocketUrl(id: string): string {
+  const url = new URL(`/ws/${id}`, window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.toString();
+}
+
+export function RoomPage({ roomId }: { roomId: string }) {
+  const [ui] = useState(createRoomUiStore);
+  const [room, setRoom] = useState<Room>();
+  const [error, setError] = useState<"missing" | "unavailable">();
+  const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
+  const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
+  const [showInviteLink, setShowInviteLink] = useState(false);
+  const clientRef = useRef<SyncClient | null>(null);
+  const identity = useStore(identityStore, (state) => state.identity);
+  const status = useStore(ui, (state) => state.status);
+  const selected = useStore(ui, (state) => state.selected);
+  const editing = useStore(ui, (state) => state.editing);
+  const toast = useStore(ui, (state) => state.toast);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    let release = () => {};
+    let client: SyncClient | undefined;
+
+    function bind(doc: Y.Doc): void {
+      release();
+      const roots = getRoomRoots(doc);
+      const undo = new UndoController(doc);
+      function updateView(): void {
+        if (!abort.signal.aborted)
+          setRoom({ doc, undo, view: normalizeRoom(roots) });
+      }
+      doc.on("afterTransaction", updateView);
+      release = () => {
+        doc.off("afterTransaction", updateView);
+        undo.destroy();
+      };
+      updateView();
+    }
+
+    async function start(): Promise<void> {
+      try {
+        const request = { signal: abort.signal };
+        const [metadata, config] = await Promise.all([
+          fetch(`/api/rooms/${roomId}`, request),
+          fetch("/api/config", request),
+        ]);
+        if (abort.signal.aborted) return;
+        if (metadata.status === 404) {
+          setError("missing");
+          return;
+        }
+        if (!metadata.ok || !config.ok) throw new Error("Room unavailable");
+        const info: { title?: unknown } = await metadata.json();
+        const instance: { maxObjectsSoftCap?: unknown } = await config.json();
+        if (abort.signal.aborted) return;
+        const title = normalizeTitle(info.title);
+        setInitialTitle(title);
+        rememberRoom(roomId, title);
+        if (
+          typeof instance.maxObjectsSoftCap === "number" &&
+          Number.isSafeInteger(instance.maxObjectsSoftCap) &&
+          instance.maxObjectsSoftCap > 0
+        ) {
+          setObjectLimit(instance.maxObjectsSoftCap);
+        }
+
+        client = new SyncClient({
+          url: roomSocketUrl(roomId),
+          onStatus(next) {
+            if (abort.signal.aborted) return;
+            ui.setState({
+              status: next,
+              ...(next.state === "REJECTED" || next.isStorageFull
+                ? { editing: undefined }
+                : {}),
+            });
+            if (next.issue === "ROOM_NOT_FOUND" && !next.hasLoadedSnapshot)
+              setError("missing");
+          },
+          onRecovery(reason, doc) {
+            if (abort.signal.aborted) return;
+            ui.setState({
+              editing: undefined,
+              selected: undefined,
+              arrowStart: undefined,
+              tool: "select",
+              toast:
+                reason === "STORAGE_CAPACITY_EXCEEDED"
+                  ? "服务存储已满。这批改动未保存，正在重新同步。"
+                  : "这批改动未保存，正在重新同步。",
+            });
+            bind(doc);
+          },
+        });
+        clientRef.current = client;
+        bind(client.doc);
+        client.start();
+      } catch {
+        if (!abort.signal.aborted) setError("unavailable");
+      }
+    }
+    void start();
+
+    return () => {
+      abort.abort();
+      release();
+      client?.destroy();
+      if (clientRef.current === client) clientRef.current = null;
+    };
+  }, [roomId, ui]);
+
+  const clearToast = useCallback(() => ui.setState({ toast: undefined }), [ui]);
+
+  if (error) return <NotFoundPage unavailable={error === "unavailable"} />;
+
+  const editable = Boolean(
+    status?.hasLoadedSnapshot &&
+    !status.isStorageFull &&
+    status.state !== "REJECTED",
+  );
+  const deletable = Boolean(
+    status?.hasLoadedSnapshot && status.state !== "REJECTED",
+  );
+  const note =
+    selected?.kind === "element"
+      ? room?.view.elements.get(selected.id)
+      : undefined;
+  const title = status?.hasLoadedSnapshot
+    ? (room?.view.title ?? initialTitle)
+    : initialTitle;
+
+  async function copyInvite(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      ui.setState({ toast: "邀请链接已复制" });
+    } catch {
+      setShowInviteLink(true);
+    }
+  }
+
+  function updateColor(color: StickyColor): void {
+    if (room && note && editable)
+      changeNoteColor(room.doc, room.undo, note.id, color);
+  }
+
+  function removeSelection(): void {
+    if (!room || !selected || !deletable) return;
+    deleteSelection(room.doc, room.undo, selected);
+    ui.setState({ selected: undefined, arrowStart: undefined });
+  }
+
+  return (
+    <div className="room-page">
+      <TopBar
+        title={title}
+        status={status}
+        undo={room?.undo}
+        canEdit={editable}
+        editing={editable && editing?.root === "meta"}
+        onEdit={() => ui.setState({ editing: { root: "meta" } })}
+        onExit={() => ui.setState({ editing: undefined })}
+        onLimit={() => ui.setState({ toast: "白板标题最多 100 个字符" })}
+        onInvite={() => {
+          void copyInvite();
+        }}
+      />
+      {room && status?.hasLoadedSnapshot ? (
+        <CanvasStage
+          doc={room.doc}
+          view={room.view}
+          undo={room.undo}
+          ui={ui}
+          identity={identity}
+          objectLimit={objectLimit}
+          canEdit={editable}
+          canDelete={deletable}
+        />
+      ) : (
+        <main className="canvas-loading" aria-busy="true">
+          正在连接白板…
+        </main>
+      )}
+      <StatusBanner
+        status={status}
+        onRetry={() => clientRef.current?.retry()}
+      />
+      {room && status?.hasLoadedSnapshot && (
+        <BottomToolbar
+          ui={ui}
+          canEdit={editable}
+          canUndo={room.undo.undoCount > 0}
+          canRedo={room.undo.redoCount > 0}
+          onUndo={() => room.undo.undo()}
+          onRedo={() => room.undo.redo()}
+        />
+      )}
+      {note?.type === "sticky" && !editing && (
+        <QuickActionBar
+          color={note.color}
+          onColor={updateColor}
+          onDelete={removeSelection}
+          canEdit={editable}
+          canDelete={deletable}
+        />
+      )}
+      {showInviteLink && (
+        <aside className="invite-link">
+          <label htmlFor="invite-url">邀请链接</label>
+          <input
+            id="invite-url"
+            readOnly
+            value={window.location.href}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <button
+            className="quiet-button"
+            type="button"
+            onClick={() => setShowInviteLink(false)}
+          >
+            关闭
+          </button>
+        </aside>
+      )}
+      <Toast message={toast} clear={clearToast} />
+    </div>
+  );
+}
