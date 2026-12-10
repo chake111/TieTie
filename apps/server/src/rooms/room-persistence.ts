@@ -52,7 +52,7 @@ export class RoomPersistence {
     if (this.#closed) throw new Error("Room persistence is closed");
     const { clock, flushDebounceMs, flushMaxWaitMs } = this.#options;
     this.#pending.push(new Uint8Array(update));
-    this.#lastActiveAt = Math.max(this.#lastActiveAt, clock.now());
+    this.touch();
     this.#cancelDeadline ??= clock.setTimeout(
       this.#flushFromTimer,
       flushMaxWaitMs,
@@ -61,6 +61,13 @@ export class RoomPersistence {
     this.#cancelDebounce = clock.setTimeout(
       this.#flushFromTimer,
       flushDebounceMs,
+    );
+  }
+
+  touch(): void {
+    this.#lastActiveAt = Math.max(
+      this.#lastActiveAt,
+      this.#options.clock.now(),
     );
   }
 

@@ -75,6 +75,7 @@ export class SqliteRoomStore {
   readonly #clock: Pick<Clock, "now">;
   readonly #insertRoom;
   readonly #findMetadata;
+  readonly #markConnected;
   readonly #readRoom;
   readonly #appendUpdate;
   readonly #replaceSnapshot;
@@ -91,6 +92,10 @@ export class SqliteRoomStore {
     this.#findMetadata = db.prepare<[string], RoomRow>(
       `SELECT ${ROOM_COLUMNS} FROM rooms WHERE id = ?`,
     );
+    this.#markConnected = db.prepare<[number, string]>(`
+      UPDATE rooms SET has_connected = 1, last_active_at = MAX(last_active_at, ?)
+      WHERE id = ?
+    `);
     const findSnapshot = db.prepare<[string], SnapshotRow>(
       `SELECT ${ROOM_COLUMNS}, snapshot FROM rooms WHERE id = ?`,
     );
@@ -174,6 +179,11 @@ export class SqliteRoomStore {
   getRoomMetadata(id: string): RoomMetadata | undefined {
     const row = this.#findMetadata.get(id);
     return row && roomMetadata(row);
+  }
+
+  markConnected(id: string, now: number): void {
+    if (this.#markConnected.run(now, id).changes !== 1)
+      throw new Error("Room is missing");
   }
 
   readRoom(id: string): StoredRoom | undefined {
