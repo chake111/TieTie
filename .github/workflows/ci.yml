@@ -1,0 +1,57 @@
+name: Engineering baseline
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    name: Static checks, tests and security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm check:code
+  smoke:
+    name: Docker Compose smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: node scripts/smoke.mjs
+  guardrails:
+    name: Guardrail diff
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify changes requiring owner review
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          controls=(.github ':(glob)**/tsconfig*.json' eslint.config.mjs vitest.config.ts .gitleaks.toml .prettierignore ':(glob)**/package.json' pnpm-workspace.yaml scripts deploy AGENTS.md)
+          git diff --name-status --no-renames "$BASE...$HEAD" -- "${controls[@]}"
+          git diff --name-status --no-renames --diff-filter=D "$BASE...$HEAD" -- ':(glob)**/*.test.*' tests/
+          if ! git diff --quiet "$BASE...$HEAD" -- "${controls[@]}" || ! git diff --quiet --no-renames --diff-filter=D "$BASE...$HEAD" -- ':(glob)**/*.test.*' tests/; then
+            echo '::notice::Guardrails changed. Review the diff with the code owner before merging.'
+            echo '工程护栏或测试文件有变动，请代码所有者核对本步骤列出的差异。' >> "$GITHUB_STEP_SUMMARY"
+          fi

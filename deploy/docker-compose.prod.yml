@@ -1,0 +1,14 @@
+services:
+  app:
+    restart: unless-stopped
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the HTTPS origin of the production site}
+  caddy:
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set the public DNS name}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set the HTTPS origin of the production site}
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"

@@ -1,0 +1,13 @@
+/.github/ @chake111
+/AGENTS.md @chake111
+/eslint.config.mjs @chake111
+/.gitleaks.toml @chake111
+/.prettierignore @chake111
+**/tsconfig*.json @chake111
+**/*.test.* @chake111
+/tests/ @chake111
+/vitest.config.ts @chake111
+**/package.json @chake111
+/pnpm-workspace.yaml @chake111
+/scripts/ @chake111
+/deploy/ @chake111
