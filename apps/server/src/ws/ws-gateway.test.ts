@@ -11,12 +11,13 @@ import WebSocket from "ws";
 import * as sync from "y-protocols/sync";
 import * as Y from "yjs";
 import {
+  ChunkReassembler,
   decodeFrame,
   encodeFrame,
   encodeSyncFrames,
   FrameType,
   getRoomRoots,
-  reassembleSyncChunks,
+  SYNC_CHUNK_BYTES,
   type ProtocolFrame,
   type SyncFrame,
 } from "@tietie/shared";
@@ -133,20 +134,25 @@ function syncType(frame: SyncFrame) {
   return decoding.readVarUint(decoding.createDecoder(frame.payload));
 }
 
-function readSyncFrames(frames: ProtocolFrame[]) {
-  const plain: SyncFrame[] = [];
-  let chunks: Extract<ProtocolFrame, { type: 3 }>[] = [];
-  for (const frame of frames) {
-    if (frame.type === FrameType.SYNC) plain.push(frame);
-    if (frame.type === FrameType.SYNC_CHUNK) {
-      chunks.push(frame);
-      if (chunks.length === frame.totalChunks) {
-        plain.push(reassembleSyncChunks(chunks));
-        chunks = [];
+function readSyncFrames(frames: ProtocolFrame[], offset = 0) {
+  const resolved: SyncFrame[] = [];
+  const chunks = new ChunkReassembler(systemClock, () => {});
+  let chunkStart = 0;
+  try {
+    for (const [index, frame] of frames.entries()) {
+      if (frame.type === FrameType.SYNC) {
+        if (chunks.active) throw new Error("Interrupted sync transfer");
+        if (index >= offset) resolved.push(frame);
+      } else if (frame.type === FrameType.SYNC_CHUNK) {
+        if (frame.chunkIndex === 0) chunkStart = index;
+        const complete = chunks.add(frame);
+        if (complete && chunkStart >= offset) resolved.push(complete);
       }
     }
+    return resolved;
+  } finally {
+    chunks.clear();
   }
-  return plain;
 }
 
 function applySyncFrame(doc: Y.Doc, frame: SyncFrame) {
@@ -157,6 +163,33 @@ function applySyncFrame(doc: Y.Doc, frame: SyncFrame) {
     null,
   );
 }
+
+it("reads transfers that started after the observation boundary", () => {
+  const payload = new Uint8Array(SYNC_CHUNK_BYTES + 1);
+  const previous = encodeSyncFrames(payload, 0, 30);
+  payload[0] = 1;
+  const current = encodeSyncFrames(payload, 0, 31);
+  const frames = [...previous, ...current].map((bytes) => decodeFrame(bytes));
+  expect(readSyncFrames(frames, 1).map((frame) => frame.payload[0])).toEqual([
+    1,
+  ]);
+});
+
+it.each([1, SYNC_CHUNK_BYTES + 1])(
+  "rejects a %i-byte sync message interleaved with a chunk transfer",
+  (size) => {
+    const transfer = encodeSyncFrames(
+      new Uint8Array(SYNC_CHUNK_BYTES + 1),
+      0,
+      30,
+    );
+    const next = encodeSyncFrames(new Uint8Array(size), 0, 31);
+    const frames = [...transfer.slice(0, 1), ...next, ...transfer.slice(1)].map(
+      (bytes) => decodeFrame(bytes),
+    );
+    expect(() => readSyncFrames(frames)).toThrow();
+  },
+);
 
 it("rejects new rooms at the total room limit and keeps the existing room", async () => {
   const { app, config, connect, roomId, store } = await fixture();
@@ -416,7 +449,7 @@ it.each([128, 4_192_000])(
         const offset = peer.frames.length;
         sendStep1(peer, doc);
         await vi.waitFor(() => {
-          const step = readSyncFrames(peer.frames.slice(offset)).find(
+          const step = readSyncFrames(peer.frames, offset).find(
             (frame) => syncType(frame) === sync.messageYjsSyncStep2,
           );
           if (!step) throw new Error("Expected authoritative snapshot");
