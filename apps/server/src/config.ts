@@ -7,6 +7,7 @@ import {
 } from "@tietie/shared";
 
 const MEBIBYTE = 1024 * 1024;
+const MAX_ROOM_BYTES = 4 * MEBIBYTE;
 const MAX_TIMER_MS = 2_147_483_647;
 const MAX_DURATION = Number.MAX_SAFE_INTEGER;
 const DEFAULT_PROXY_CIDRS = "172.28.0.0/24,127.0.0.1/32,::1/128";
@@ -133,7 +134,12 @@ export function readConfig(env: NodeJS.ProcessEnv) {
       Math.floor(MAX_DURATION / 3_600_000),
     ),
     maxObjectsSoftCap: MAX_OBJECTS_SOFT_CAP,
-    maxRoomStorageBytes: integer("MAX_ROOM_STORAGE_BYTES", 4_194_304),
+    maxRoomStorageBytes: integer(
+      "MAX_ROOM_STORAGE_BYTES",
+      MAX_ROOM_BYTES,
+      1,
+      MAX_ROOM_BYTES,
+    ),
     maxConnectionsPerRoom: integer("MAX_CONNS_PER_ROOM", 40),
     schemaVersion,
   };

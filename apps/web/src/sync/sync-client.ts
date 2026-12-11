@@ -47,6 +47,16 @@ export interface SyncStatus {
   readonly lastAckedSeq: number;
 }
 
+export function canRetrySync(status: SyncStatus): boolean {
+  return (
+    status.state === "REJECTED" &&
+    (status.issue === ErrorCode.SERVER_BUSY ||
+      status.issue === ErrorCode.ROOM_FULL ||
+      status.issue === ErrorCode.IP_ROOM_CONN_LIMIT ||
+      status.issue === ErrorCode.IP_GLOBAL_CONN_LIMIT)
+  );
+}
+
 interface SyncClientOptions {
   url: string;
   createSocket?: (url: string) => SyncSocket;
@@ -59,7 +69,6 @@ interface SyncClientOptions {
 interface OutboundSync {
   readonly payload: Uint8Array;
   readonly isWrite: boolean;
-  readonly update?: Uint8Array;
 }
 
 const REMOTE_SYNC = Symbol("remote-sync");
@@ -70,20 +79,10 @@ const browserTimers: TimeoutScheduler = {
   },
 };
 
-function writeUpdate(update: Uint8Array): OutboundSync {
-  return {
-    payload: encoding.encode((encoder) => sync.writeUpdate(encoder, update)),
-    isWrite: true,
-    update,
-  };
-}
-
 export class SyncClient {
   readonly #options: SyncClientOptions;
   readonly #chunks: ChunkReassembler;
   readonly #outbox: OutboundSync[] = [];
-  readonly #unacked = new Map<number, Uint8Array>();
-  #offlineUpdates: Uint8Array[] = [];
   #doc = new Y.Doc();
   #socket: SyncSocket | undefined;
   #cancelRetry: (() => void) | undefined;
@@ -131,11 +130,7 @@ export class SyncClient {
   }
 
   retry(): void {
-    if (
-      !this.#destroyed &&
-      this.#state === "REJECTED" &&
-      this.#issue === ErrorCode.SERVER_BUSY
-    ) {
+    if (!this.#destroyed && canRetrySync(this.status)) {
       this.#retryAttempt = 0;
       this.#connect();
     }
@@ -160,7 +155,6 @@ export class SyncClient {
     this.#cancelRetry?.();
     this.#cancelRetry = undefined;
     this.#detachSocket();
-    this.#clearWrites();
     this.#setUnsynced(false);
     this.#doc.off("update", this.#onLocalUpdate);
     this.#doc.destroy();
@@ -244,10 +238,6 @@ export class SyncClient {
       return;
     }
     this.#requestSnapshot();
-    if (this.#offlineUpdates.length) {
-      this.#outbox.push(writeUpdate(Y.mergeUpdates(this.#offlineUpdates)));
-      this.#offlineUpdates = [];
-    }
     this.#state = "CONNECTED";
     this.#isStorageFull = message.isStorageFull;
     this.#issue = undefined;
@@ -318,8 +308,15 @@ export class SyncClient {
   #onLocalUpdate = (update: Uint8Array, origin: unknown): void => {
     if (origin === REMOTE_SYNC || this.#destroyed) return;
     this.#setUnsynced(true);
-    if (this.#state === "CONNECTED") this.#outbox.push(writeUpdate(update));
-    else this.#offlineUpdates.push(update);
+    // The first write is Step2. Its diff includes edits made before the server vector arrives.
+    if (this.#state === "CONNECTED" && this.#lastSentSeq > 0) {
+      this.#outbox.push({
+        payload: encoding.encode((encoder) =>
+          sync.writeUpdate(encoder, update),
+        ),
+        isWrite: true,
+      });
+    }
     this.#publish();
     this.#pump();
   };
@@ -337,7 +334,6 @@ export class SyncClient {
           break;
         }
         const seq = next.isWrite ? ++this.#lastSentSeq : 0;
-        if (next.update) this.#unacked.set(seq, next.update);
         this.#transferId = (this.#transferId + 1) >>> 0;
         for (const fragment of encodeSyncFrames(
           next.payload,
@@ -371,9 +367,6 @@ export class SyncClient {
       throw new Error("Unexpected acknowledgement");
     if (sequence <= this.#lastAckedSeq) return;
     this.#lastAckedSeq = sequence;
-    for (const sent of this.#unacked.keys()) {
-      if (sent <= sequence) this.#unacked.delete(sent);
-    }
     this.#clearConfirmedChanges();
     this.#publish();
   }
@@ -382,7 +375,7 @@ export class SyncClient {
     if (
       this.#state === "CONNECTED" &&
       this.#outbox.length === 0 &&
-      this.#offlineUpdates.length === 0 &&
+      this.#lastSentSeq > 0 &&
       this.#lastAckedSeq >= this.#lastSentSeq
     )
       this.#setUnsynced(false);
@@ -438,7 +431,6 @@ export class SyncClient {
   }
 
   #offline(issue: SyncIssue, reconnect: boolean): void {
-    this.#savePendingWrites();
     this.#detachSocket();
     this.#state = "OFFLINE";
     this.#issue = issue;
@@ -455,7 +447,6 @@ export class SyncClient {
   }
 
   #reject(issue: SyncIssue): void {
-    this.#savePendingWrites();
     this.#detachSocket();
     this.#state = "REJECTED";
     this.#issue = issue;
@@ -464,7 +455,6 @@ export class SyncClient {
 
   #recover(reason: RecoveryReason): void {
     this.#detachSocket();
-    this.#clearWrites();
     this.#setUnsynced(false);
     this.#hasLoadedSnapshot = false;
     this.#isStorageFull = true;
@@ -486,31 +476,10 @@ export class SyncClient {
     if (!this.#destroyed) this.#connect();
   }
 
-  #savePendingWrites(): void {
-    const unsent: Uint8Array[] = [];
-    for (const message of this.#outbox) {
-      if (message.update) unsent.push(message.update);
-    }
-    this.#offlineUpdates = [
-      ...this.#unacked.values(),
-      ...unsent,
-      ...this.#offlineUpdates,
-    ];
-    this.#outbox.length = 0;
-    this.#unacked.clear();
-    this.#lastSentSeq = 0;
-    this.#lastAckedSeq = 0;
-  }
-
-  #clearWrites(): void {
-    this.#outbox.length = 0;
-    this.#unacked.clear();
-    this.#offlineUpdates = [];
-    this.#lastSentSeq = 0;
-    this.#lastAckedSeq = 0;
-  }
-
   #detachSocket(): void {
+    this.#outbox.length = 0;
+    this.#lastSentSeq = 0;
+    this.#lastAckedSeq = 0;
     const socket = this.#socket;
     this.#socket = undefined;
     this.#chunks.clear();

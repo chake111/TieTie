@@ -234,5 +234,6 @@ test("reassembles offline writes and a fresh snapshot exceeding 64 KiB", async (
       await expect(notes(fresh).locator(".note-text")).toHaveText(bodies);
     });
     await expect(notes(a).locator(".note-text")).toHaveText(bodies);
+    expect(lastWrite(large(wire.sent.slice(sentBefore), true))).toBe(1);
   });
 });

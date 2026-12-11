@@ -1,4 +1,5 @@
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { simpleDiffStringWithCursor } from "lib0/diff";
 import * as Y from "yjs";
 import { countCodePoints, truncateCodePoints } from "@tietie/shared";
 import type { UndoController, TextTarget } from "../sync/undo-controller";
@@ -39,23 +40,28 @@ function caret(offset: number): TextSelection {
   return { start: offset, end: offset, backwards: false };
 }
 
-function readSelection(element: HTMLElement): TextSelection | undefined {
+function readSelection(
+  element: HTMLElement,
+  target?: StaticRange,
+): TextSelection | undefined {
   const document = element.ownerDocument;
   const selection = document.getSelection();
+  const anchorNode = target?.startContainer ?? selection?.anchorNode;
+  const focusNode = target?.endContainer ?? selection?.focusNode;
   if (
-    !selection?.anchorNode ||
-    !selection.focusNode ||
-    !element.contains(selection.anchorNode) ||
-    !element.contains(selection.focusNode)
+    !anchorNode ||
+    !focusNode ||
+    !element.contains(anchorNode) ||
+    !element.contains(focusNode)
   )
     return undefined;
 
   const range = document.createRange();
   range.selectNodeContents(element);
-  range.setEnd(selection.anchorNode, selection.anchorOffset);
+  range.setEnd(anchorNode, target?.startOffset ?? selection!.anchorOffset);
   const anchor = range.toString().length;
   range.selectNodeContents(element);
-  range.setEnd(selection.focusNode, selection.focusOffset);
+  range.setEnd(focusNode, target?.endOffset ?? selection!.focusOffset);
   const focus = range.toString().length;
   return {
     start: Math.min(anchor, focus),
@@ -128,31 +134,33 @@ function resolveSelection(
   };
 }
 
-function previousPoint(text: string, end: number): number {
-  const last = text.charCodeAt(end - 1);
-  const lead = text.charCodeAt(end - 2);
-  return last >= 0xdc00 && last <= 0xdfff && lead >= 0xd800 && lead <= 0xdbff
-    ? end - 2
-    : end - 1;
-}
-
-function changedRange(previous: string, current: string) {
-  let start = 0;
-  while (start < previous.length && start < current.length) {
-    const point = previous.codePointAt(start);
-    if (point === undefined || point !== current.codePointAt(start)) break;
-    start += point > 0xffff ? 2 : 1;
+function changedRange(
+  previous: string,
+  current: string,
+  target: TextSelection | undefined,
+  caretAfter: number,
+) {
+  if (target) {
+    const { start, end } = target;
+    const insertedEnd = current.length - (previous.length - end);
+    if (
+      insertedEnd >= start &&
+      current.startsWith(previous.slice(0, start)) &&
+      current.endsWith(previous.slice(end))
+    ) {
+      return {
+        index: start,
+        remove: end - start,
+        insert: current.slice(start, insertedEnd),
+      };
+    }
   }
-  let end = previous.length;
-  let currentEnd = current.length;
-  while (end > start && currentEnd > start) {
-    const prior = previousPoint(previous, end);
-    const next = previousPoint(current, currentEnd);
-    if (previous.codePointAt(prior) !== current.codePointAt(next)) break;
-    end = prior;
-    currentEnd = next;
-  }
-  return { start, end, inserted: current.slice(start, currentEnd) };
+  // Some browsers omit the affected range for a native deletion.
+  const cursor = Math.max(
+    0,
+    caretAfter - Math.max(0, current.length - previous.length),
+  );
+  return simpleDiffStringWithCursor(previous, current, cursor);
 }
 
 export function PlainCollaborativeTextEditor({
@@ -193,6 +201,7 @@ export function PlainCollaborativeTextEditor({
       return;
     }
     let composition: Composition | undefined;
+    let inputTarget: TextSelection | undefined;
     let pendingSelection: RelativeSelection | undefined;
     let timer: number | undefined;
     let blurred = false;
@@ -322,8 +331,15 @@ export function PlainCollaborativeTextEditor({
       }
       if (isComposing) return;
       const current = normalizeLines(element.textContent ?? "");
-      const { start, end, inserted } = changedRange(text.toString(), current);
-      replace(start, end, inserted, readSelection(element));
+      const selection = readSelection(element);
+      const { index, remove, insert } = changedRange(
+        text.toString(),
+        current,
+        inputTarget,
+        selection?.start ?? current.length,
+      );
+      inputTarget = undefined;
+      replace(index, index + remove, insert, selection);
     }
 
     function onPaste(event: ClipboardEvent): void {
@@ -336,6 +352,7 @@ export function PlainCollaborativeTextEditor({
 
     function onBeforeInput(event: InputEvent): void {
       const type = event.inputType;
+      inputTarget = undefined;
       if (type === "historyUndo" || type === "historyRedo") {
         event.preventDefault();
         if (!composition) {
@@ -360,6 +377,8 @@ export function PlainCollaborativeTextEditor({
         event.preventDefault();
         if (multiline) replaceSelection("\n");
         else finish("done");
+      } else if (!composition && !event.isComposing) {
+        inputTarget = readSelection(element, event.getTargetRanges?.()[0]);
       }
     }
 

@@ -1,4 +1,4 @@
-import type { SyncStatus } from "../sync/sync-client";
+import { canRetrySync, type SyncStatus } from "../sync/sync-client";
 import { CreateRoomButton } from "./CreateRoomButton";
 
 function statusNotice(status: SyncStatus): string | undefined {
@@ -66,7 +66,7 @@ export function StatusBanner({
           重新检查
         </button>
       )}
-      {status?.issue === "SERVER_BUSY" && status.state === "REJECTED" && (
+      {status && canRetrySync(status) && (
         <button type="button" className="quiet-button" onClick={onRetry}>
           重试
         </button>

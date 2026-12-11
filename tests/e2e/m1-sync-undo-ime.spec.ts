@@ -3,6 +3,7 @@ import { FrameType } from "../../packages/shared/src/protocol";
 import {
   addNote,
   arrows,
+  controlNetwork,
   createBoard,
   editor,
   expect,
@@ -81,6 +82,37 @@ test("merges concurrent text and undoes only the local text session and canvas a
       { csp: [], errors: [] },
       { csp: [], errors: [] },
     ]);
+  });
+});
+
+test("deletes the intended repeated character across concurrent edits", async ({
+  page: a,
+  browser,
+  baseURL,
+}) => {
+  const network = await controlNetwork(a);
+  const room = await createBoard(a);
+  const note = await addNote(a, 200, 210, "aa");
+  await withGuest(browser, baseURL, async (b) => {
+    await openBoard(b, room);
+    await expect(noteText(notes(b).first())).toHaveText("aa");
+    await network.disconnect();
+    await expect(a.getByRole("alert")).toContainText("重新连接");
+
+    await edit(note);
+    await editor(a).press("Home");
+    await editor(a).press("Delete");
+    await expect(editor(a)).toHaveText("a");
+    await edit(notes(b).first());
+    await editor(b).press("Home");
+    await editor(b).press("ArrowRight");
+    await b.keyboard.insertText("X");
+    await expect(editor(b)).toHaveText("aXa");
+
+    await network.reconnect();
+    for (const page of [a, b]) {
+      await expect(editor(page)).toHaveText("Xa", { timeout: 12_000 });
+    }
   });
 });
 

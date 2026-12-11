@@ -102,7 +102,7 @@ test("offsets opposite links and atomically deletes and restores concurrent dupl
       await network.reconnect();
       await expect
         .poll(() => lastWrite(wire.sent.slice(from.sent)), { timeout: 12_000 })
-        .toBeGreaterThan(1);
+        .toBe(1);
       await waitForAck(wire, lastWrite(wire.sent.slice(from.sent)), from.acks);
     };
     await Promise.all([reconnect(aNet, aWire), reconnect(bNet, bWire)]);

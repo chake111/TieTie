@@ -191,7 +191,8 @@ it("shares the object cap across zones and notes and undoes a zone edit on its o
     ).toBeUndefined();
     if (!first || !second) throw new Error("Expected both zones");
 
-    updateObjectGeometry(doc, undo, "zones", second, {
+    const original = getZones()[1]!;
+    updateObjectGeometry(doc, undo, "zones", second, original, {
       x: 75,
       y: 30,
       w: 490,

@@ -38,6 +38,16 @@ it("loads the documented persistence and gateway defaults", () => {
   expect(config.roomIdleTtlSeconds).toBeUndefined();
 });
 
+it("accepts a room budget up to four MiB, including the boundary", () => {
+  expect(
+    readConfig({ MAX_ROOM_STORAGE_BYTES: "4194304" }).instance
+      .maxRoomStorageBytes,
+  ).toBe(4_194_304);
+  expect(() => readConfig({ MAX_ROOM_STORAGE_BYTES: "4194305" })).toThrow(
+    /MAX_ROOM_STORAGE_BYTES/,
+  );
+});
+
 it("only parses the short TTL override in test mode", () => {
   expect(
     readConfig({ NODE_ENV: "test", ROOM_IDLE_TTL_SECONDS: "3" })

@@ -3,10 +3,13 @@ import { test as composeOnlyTest } from "@playwright/test";
 import {
   createBoard,
   expect,
+  lastWrite,
   notes,
   stage,
   test,
+  waitForAck,
   watchBrowser,
+  watchFrames,
   withGuest,
 } from "./helpers/board";
 import { withCompose } from "./helpers/compose";
@@ -68,6 +71,46 @@ test("creates an empty board, joins by identifier and link, and keeps a removabl
   await page.reload();
   await expect(recent).toHaveCount(0);
   expect(issues).toEqual({ csp: [], errors: [] });
+});
+
+test("keeps visits from both tabs and respects removal while the other board stays open", async ({
+  page: a,
+  context,
+}) => {
+  const b = await context.newPage();
+  const wire = watchFrames(b);
+  await Promise.all([a.goto("/"), b.goto("/")]);
+  await Promise.all(
+    [a, b].map((page) =>
+      page.getByRole("button", { name: "新建白板" }).click(),
+    ),
+  );
+  for (const page of [a, b]) await expect(stage(page)).toBeVisible();
+  const roomA = new URL(a.url()).pathname;
+  const roomB = new URL(b.url()).pathname;
+  await a.getByRole("link", { name: "返回入口页" }).click();
+  const recent = a.getByRole("listitem");
+  await expect(recent).toHaveCount(2);
+  await recent
+    .filter({ has: a.locator(`a[href="${roomB}"]`) })
+    .getByRole("button", { name: "从最近访问列表移除" })
+    .click();
+
+  await b.getByRole("button", { name: "编辑白板标题" }).click();
+  const title = b.getByRole("textbox", { name: "编辑白板标题" });
+  await title.fill("远端改名");
+  await title.press("Enter");
+  await expect(b.getByRole("button", { name: "编辑白板标题" })).toHaveText(
+    "远端改名",
+  );
+  await waitForAck(wire, lastWrite(wire.sent));
+  await b.getByRole("link", { name: "返回入口页" }).click();
+  await a.reload();
+  for (const page of [a, b]) {
+    const remaining = page.getByRole("listitem").getByRole("link");
+    await expect(remaining).toHaveCount(1);
+    await expect(remaining).toHaveAttribute("href", roomA);
+  }
 });
 
 test("removes an expired visit and creates a new board from the error page", async ({

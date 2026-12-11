@@ -270,15 +270,20 @@ export function updateObjectGeometry(
   undo: UndoController,
   root: ObjectRoot,
   id: string,
-  geometry: Point | Box,
+  original: Box,
+  current: Box,
 ): void {
   const roots = getRoomRoots(doc);
   // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
   const object = roots[root].get(id);
   if (!object) return;
   undo.performCanvasAction(() => {
-    for (const [key, value] of Object.entries(geometry)) {
-      if (object.get(key) !== value) object.set(key, value);
+    for (const field of ["x", "y", "w", "h"] as const) {
+      // eslint-disable-next-line security/detect-object-injection -- field is one of the four geometry keys.
+      const value = current[field];
+      // eslint-disable-next-line security/detect-object-injection -- the same key indexes the original box.
+      if (value !== original[field] && value !== object.get(field))
+        object.set(field, value);
     }
   });
 }

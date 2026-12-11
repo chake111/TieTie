@@ -227,6 +227,50 @@ it("takes the smallest Unicode-safe edit and keeps the caret across a remote ins
   expect(document.getSelection()?.anchorOffset).toBe(4);
 });
 
+it.each([
+  ["deleteContentBackward", 1, 0, 1, "a", 0, "Xa"],
+  ["insertText", 0, 0, 0, "aaa", 1, "aaXa"],
+] as const)(
+  "uses the actual %s range within repeated text",
+  (type, before, start, end, value, after, expected) => {
+    const { controller, remoteEdit, text } = room("aa");
+    const { editor } = openEditor(controller);
+    select(editor, before);
+    const target = document.createRange();
+    target.setStart(editor.firstChild!, start);
+    target.setEnd(editor.firstChild!, end);
+    const event = new InputEvent("beforeinput", {
+      inputType: type,
+      bubbles: true,
+    });
+    Object.defineProperty(event, "getTargetRanges", { value: () => [target] });
+    fireEvent(editor, event);
+    editor.textContent = value;
+    select(editor, after);
+    fireEvent.input(editor, { inputType: type });
+    remoteEdit((peer) => peer.insert(1, "X"));
+    expect(text().toString()).toBe(expected);
+  },
+);
+
+it("uses the resulting caret when backspace supplies no target range", () => {
+  const { controller, remoteEdit, text } = room("aa");
+  const { editor } = openEditor(controller);
+  select(editor, 1);
+  fireEvent(
+    editor,
+    new InputEvent("beforeinput", {
+      inputType: "deleteContentBackward",
+      bubbles: true,
+    }),
+  );
+  editor.textContent = "a";
+  select(editor, 0);
+  fireEvent.input(editor, { inputType: "deleteContentBackward" });
+  remoteEdit((peer) => peer.insert(1, "X"));
+  expect(text().toString()).toBe("Xa");
+});
+
 it("routes editor shortcuts to the active text session only", () => {
   const { controller, text, doc } = room("ab");
   controller.performCanvasAction(() =>

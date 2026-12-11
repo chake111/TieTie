@@ -874,12 +874,17 @@ export function CanvasStage({
       gesture.id,
     );
     if (!object) return;
+    // Clear the pointer preview even when the committed fields already match.
+    paintGesture(gesture, object);
     if (commit && canEdit) {
-      const { x, y } = gesture.current;
-      const geometry = gesture.kind === "move" ? { x, y } : gesture.current;
-      updateObjectGeometry(doc, undo, gesture.root, gesture.id, geometry);
-    } else {
-      paintGesture(gesture, object);
+      updateObjectGeometry(
+        doc,
+        undo,
+        gesture.root,
+        gesture.id,
+        gesture.original,
+        gesture.current,
+      );
     }
   }
 

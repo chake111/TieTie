@@ -120,6 +120,35 @@ test("edits and resizes shapes, syncs text and appearance, and keeps personal un
     await a.keyboard.press("Control+z");
     await expect.poll(async () => (await bounds(circle(b))).x).toBe(origin.x);
     await expect(circle(a)).toHaveClass(/tone-card-green/);
+
+    // Move from B between two local resize previews on A.
+    const handle = await bounds(
+      circle(a).getByRole("button", { name: "缩放圆形右下角" }),
+    );
+    const hx = handle.x + handle.width / 2;
+    const hy = handle.y + handle.height / 2;
+    await a.mouse.move(hx, hy);
+    await a.mouse.down();
+    await a.mouse.move(hx + 10, hy + 10, { steps: 3 });
+    await b.mouse.move(x, y);
+    await b.mouse.down();
+    await b.mouse.move(x + 40, y + 12, { steps: 4 });
+    await b.mouse.up();
+    await expect
+      .poll(async () => (await bounds(circle(a))).x)
+      .toBe(origin.x + 40);
+    await a.mouse.move(hx + 26, hy + 26, { steps: 3 });
+    await a.mouse.up();
+    for (const page of [a, b]) {
+      await expect
+        .poll(() => bounds(circle(page)))
+        .toMatchObject({
+          x: origin.x + 40,
+          y: origin.y + 12,
+          width: origin.width + 26,
+          height: origin.height + 26,
+        });
+    }
   });
   expect(diagnostics).toEqual({ csp: [], errors: [] });
 });

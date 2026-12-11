@@ -67,6 +67,15 @@ class SocketStub implements SyncSocket {
   ack(ackedSeq: number): void {
     this.receive({ type: FrameType.SYNC_ACK, ackedSeq, serverTimeMs: 1000 });
   }
+
+  requestDiff(server?: Y.Doc): void {
+    const doc = server ?? new Y.Doc();
+    const payload = encoding.encode((encoder) =>
+      sync.writeSyncStep1(encoder, doc),
+    );
+    if (!server) doc.destroy();
+    this.receive({ type: FrameType.SYNC, clientSeq: 0, payload });
+  }
 }
 
 const clients: SyncClient[] = [];
@@ -130,7 +139,7 @@ function addNote(doc: Y.Doc, id: string, content = "") {
   );
 }
 
-it("keeps offline edits queued through open and clears leave protection only after ACK", () => {
+it("sends offline edits with their missing acknowledged dependencies and keeps leave protection until ACK", () => {
   const { client, socket } = fixture();
   addNote(client.doc, "offline");
   expect(client.status.hasUnsyncedChanges).toBe(true);
@@ -145,6 +154,9 @@ it("keeps offline edits queued through open and clears leave protection only aft
 
   connection.ready();
   expect(client.status.state).toBe("CONNECTED");
+  expect(syncSequences(connection)).toEqual([0]);
+  expect(blockedUnload()).toBe(true);
+  connection.requestDiff();
   expect(syncSequences(connection)).toEqual([0, 1]);
   const first = connection.sent.at(0);
   if (first?.type !== FrameType.SYNC) throw new Error("Expected sync step");
@@ -168,6 +180,9 @@ it("keeps offline edits queued through open and clears leave protection only aft
   connection.serverClose(1006);
   expect(client.status.state).toBe("OFFLINE");
   expect(blockedUnload()).toBe(true);
+  const text = getRoomRoots(client.doc).elements.get("first")?.get("text");
+  if (!(text instanceof Y.Text)) throw new Error("Expected note text");
+  text.insert(0, "edited offline");
   vi.advanceTimersByTime(500);
   const replacement = socket();
   expect(replacement).not.toBe(connection);
@@ -175,8 +190,26 @@ it("keeps offline edits queued through open and clears leave protection only aft
   expect(replacement.sent).toHaveLength(0);
   expect(client.status.issue).toBe("NETWORK_INTERRUPTED");
   replacement.ready();
-  expect(syncSequences(replacement)).toEqual([0, 1]);
   expect(client.status.hasUnsyncedChanges).toBe(true);
+  addNote(client.doc, "during-handshake");
+  expect(syncSequences(replacement)).toEqual([0]);
+  const restarted = new Y.Doc();
+  try {
+    replacement.requestDiff(restarted);
+    expect(syncSequences(replacement)).toEqual([0, 1]);
+    const frame = replacement.sent.at(-1);
+    if (frame?.type !== FrameType.SYNC) throw new Error("Expected sync step");
+    const decoder = decoding.createDecoder(frame.payload);
+    expect(decoding.readVarUint(decoder)).toBe(sync.messageYjsSyncStep2);
+    Y.applyUpdate(restarted, decoding.readVarUint8Array(decoder));
+    expect(restarted.store.pendingStructs).toBeNull();
+    expect(restarted.store.pendingDs).toBeNull();
+    expect(getRoomRoots(restarted).elements.toJSON()).toEqual(
+      getRoomRoots(client.doc).elements.toJSON(),
+    );
+  } finally {
+    restarted.destroy();
+  }
   connection.ack(3);
   expect(client.status.hasUnsyncedChanges).toBe(true);
   replacement.ack(1);
@@ -196,6 +229,8 @@ it("preserves FIFO across a fragmented write and applies fragmented remote data 
     }
   };
   addNote(client.doc, "large", "字".repeat(50_000));
+  expect(syncSequences(connection)).toEqual([0]);
+  connection.requestDiff();
   expect(syncSequences(connection)).toEqual([0, 1, 1, 1, 2]);
   connection.ack(1);
   expect(client.status.hasUnsyncedChanges).toBe(true);
@@ -229,26 +264,14 @@ it("sends a numbered Step2 for the server state vector and keeps an untouched do
   const connection = socket();
   connection.open();
   connection.ready();
-  const remote = new Y.Doc();
-  try {
-    connection.receive({
-      type: FrameType.SYNC,
-      clientSeq: 0,
-      payload: encoding.encode((encoder) =>
-        sync.writeSyncStep1(encoder, remote),
-      ),
-    });
-    expect(syncSequences(connection)).toEqual([0, 1]);
-    const response = connection.sent.at(-1);
-    if (response?.type !== FrameType.SYNC)
-      throw new Error("Expected sync step");
-    expect(decoding.readVarUint(decoding.createDecoder(response.payload))).toBe(
-      sync.messageYjsSyncStep2,
-    );
-    expect(blockedUnload()).toBe(false);
-  } finally {
-    remote.destroy();
-  }
+  connection.requestDiff();
+  expect(syncSequences(connection)).toEqual([0, 1]);
+  const response = connection.sent.at(-1);
+  if (response?.type !== FrameType.SYNC) throw new Error("Expected sync step");
+  expect(decoding.readVarUint(decoding.createDecoder(response.payload))).toBe(
+    sync.messageYjsSyncStep2,
+  );
+  expect(blockedUnload()).toBe(false);
 });
 
 it("rejects an incompatible schema before sending offline edits", () => {
@@ -272,6 +295,7 @@ it("rejects an incompatible schema before sending offline edits", () => {
 it.each([
   [4404, "ROOM_NOT_FOUND"],
   [4409, "ROOM_FULL"],
+  [4429, "IP_ROOM_CONN_LIMIT"],
   [4429, "IP_GLOBAL_CONN_LIMIT"],
   [1008, "PROTOCOL_ERROR"],
   [1009, "PAYLOAD_TOO_LARGE"],
@@ -290,18 +314,21 @@ it.each([
   });
   vi.advanceTimersByTime(60_000);
   expect(sockets).toHaveLength(1);
-  if (code === 4503) {
-    const original = client.doc;
-    client.retry();
+  const original = client.doc;
+  client.retry();
+  if (code === 4503 || code === 4409 || code === 4429) {
     expect(client.doc).toBe(original);
     expect(sockets).toHaveLength(2);
     expect(blockedUnload()).toBe(true);
     socket().open();
     socket().ready();
+    socket().requestDiff();
     expect(syncSequences(socket())).toEqual([0, 1]);
     socket().ack(1);
     expect(getRoomRoots(client.doc).elements.has("offline")).toBe(true);
     expect(blockedUnload()).toBe(false);
+  } else {
+    expect(sockets).toHaveLength(1);
   }
 });
 
@@ -332,6 +359,7 @@ it("rebuilds from a fresh client ID after a room capacity rejection", () => {
   socket().open();
   socket().ready();
   addNote(dirty, "unsaved");
+  socket().requestDiff();
   expect(blockedUnload()).toBe(true);
 
   socket().receive({
@@ -359,6 +387,7 @@ it("returns to the authoritative document if a queued offline batch exceeds the 
   client.start();
   socket().open();
   socket().ready();
+  socket().requestDiff();
   expect(sockets).toHaveLength(2);
   expect(onRecovery).toHaveBeenCalledWith(
     "LOCAL_PAYLOAD_TOO_LARGE",
@@ -369,12 +398,59 @@ it("returns to the authoritative document if a queued offline batch exceeds the 
   expect(getRoomRoots(client.doc).elements.size).toBe(0);
 });
 
+it("syncs a small remaining difference after many offline replacements", () => {
+  const { client, socket, onRecovery } = fixture();
+  const text = new Y.Text();
+  getRoomRoots(client.doc).elements.set(
+    "note",
+    new Y.Map<unknown>([
+      ["type", "sticky"],
+      ["text", text],
+    ]),
+  );
+  const first = "😀".repeat(2_000);
+  const last = "🐙".repeat(2_000);
+  for (let index = 0; index < 550; index++) {
+    client.doc.transact(() => {
+      text.delete(0, text.length);
+      text.insert(0, index % 2 === 0 ? first : last);
+    });
+  }
+  client.start();
+  const connection = socket();
+  connection.open();
+  connection.ready();
+  connection.requestDiff();
+  expect(syncSequences(connection)).toEqual([0, 1]);
+  expect(onRecovery).not.toHaveBeenCalled();
+  const response = connection.sent.at(-1);
+  if (response?.type !== FrameType.SYNC) throw new Error("Expected sync step");
+  const remote = new Y.Doc();
+  try {
+    sync.readSyncMessage(
+      decoding.createDecoder(response.payload),
+      encoding.createEncoder(),
+      remote,
+      null,
+    );
+    expect(
+      getRoomRoots(remote).elements.get("note")?.get("text")?.toString(),
+    ).toBe(last);
+    expect(blockedUnload()).toBe(true);
+    connection.ack(1);
+    expect(blockedUnload()).toBe(false);
+  } finally {
+    remote.destroy();
+  }
+});
+
 it("recovers from site storage pressure and exits protection on ROOM_WRITABLE", () => {
   const { client, socket, sockets, onRecovery } = fixture();
   client.start();
   socket().open();
   socket().ready();
   addNote(client.doc, "unsaved");
+  socket().requestDiff();
   socket().receive({
     type: FrameType.CTRL,
     message: { type: "STORAGE_CAPACITY_EXCEEDED" },
