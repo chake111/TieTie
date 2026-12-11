@@ -8,6 +8,7 @@ export * from "./tokens.js";
 export * from "./unicode.js";
 
 export interface InstanceConfig {
+  ephemeralStorage: boolean;
   roomIdleTtlDays: number;
   emptyRoomTtlHours: number;
   maxObjectsSoftCap: number;

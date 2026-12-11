@@ -238,7 +238,7 @@ interface TieTieYDocRoot {
 | :--- | :--- | :--- | :--- |
 | `POST /api/rooms` | **唯一建房入口** | `201 Created`<br>`{ "roomId": "<22-char base64url>", "title": "未命名白板", "createdAt": 1730000000000 }` | `429 RATE_LIMITED`（含 `Retry-After`）<br>`503 STORAGE_CAPACITY_EXCEEDED`（超 `MAX_TOTAL_ROOMS` 或全站含 WAL 预留超 `MAX_STORAGE_MB`）<br>**预初始化**：同步生成带 `meta.schemaVersion=1` 与 `meta.title=Y.Text()` 的初始快照 |
 | `GET /api/rooms/:roomId` | 查询房间存在性与元数据 | `200 OK`<br>`{ "roomId": "...", "title": "...", "createdAt": ..., "activeConnections": 3, "storageBytes": 12480, "isStorageFull": false }` | `404 ROOM_NOT_FOUND`（**格式不符正则 `^[A-Za-z0-9_-]{16,64}$` 亦直接短路返回 `404`**，不查库且匹配 AC-1 `nonexistent-id`；不存在或已过 TTL 同返回 `404`）<br>`429 RATE_LIMITED`<br>**硬约束**：绝不自动建房，绝不刷新 `last_active_at`；返回 `title` 已做规范化截断 |
-| `GET /api/config` | 公开实例运行参数 | `200 OK`<br>`{ "roomIdleTtlDays": 30, "emptyRoomTtlHours": 24, "maxObjectsSoftCap": 500, "maxRoomStorageBytes": 4194304, "maxConnectionsPerRoom": 40, "schemaVersion": 1 }` | `roomIdleTtlDays` 反映实际生效配置（`0` 表示关闭自动清理）；禁止暴露内部路径或密钥 |
+| `GET /api/config` | 公开实例运行参数 | `200 OK`<br>`{ "ephemeralStorage": false, "roomIdleTtlDays": 30, "emptyRoomTtlHours": 24, "maxObjectsSoftCap": 500, "maxRoomStorageBytes": 4194304, "maxConnectionsPerRoom": 40, "schemaVersion": 1 }` | `roomIdleTtlDays` 反映实际生效配置（`0` 表示关闭自动清理），`ephemeralStorage` 启用演示站提示。禁止暴露内部路径或密钥 |
 | `GET /healthz` | 存活探针 | `200 OK` `{ "status": "ok" }` | 进程存活即返回 `200` |
 | `GET /readyz` | 就绪探针 | `200 OK` `{ "status": "ready", "activeRooms": 12 }` | 停机中（`shuttingDown=true`）或 SQLite 探活失败返回 `503` |
 | `GET /` · `GET /r/:roomId` | 前端 SPA 路由 | `200 OK` 返回 `index.html` | `/r/:roomId` 由前端拉取 `GET /api/rooms/:roomId` 判断进入白板或展示「房间不存在或已过期」页 |
@@ -491,8 +491,10 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | `SITE_ADDRESS` | `:80` | Caddy 站点入口地址（本地开发与 CI 为 `:80`；公网生产改为域名以自动开启 Let's Encrypt HTTPS/WSS） |
 | `PUBLIC_ORIGIN` | `http://localhost:8080` | 站点公网主 Origin，用于 CSP `connect-src` 与默认允许来源 |
 | `ALLOWED_ORIGINS` | *（默认取 `PUBLIC_ORIGIN`）* | WS 握手允许的 Origin 精确白名单（支持逗号分隔多值） |
-| `TRUSTED_PROXY_CIDRS` | `172.28.0.0/24,127.0.0.1/32,::1/128` | 允许信任 `X-Real-IP` 的反代网段白名单 |
+| `CSP_FRAME_ANCESTORS` | 空（`frame-ancestors 'none'`） | 应用响应允许的 iframe 父来源。接受逗号分隔的精确 HTTPS Origin。Compose 的 Caddy 按自托管策略禁止嵌入 |
+| `TRUSTED_PROXY_CIDRS` | `172.28.0.0/24,127.0.0.1/32,::1/128` | 允许信任 `X-Real-IP` 的反代网段白名单。`none` 表示 HTTP 与 WS 按直接 TCP 对端计数 |
 | `DATA_DIR` | `/data` | SQLite 数据库文件目录。Compose 支持 `/data` 及其子目录，启动时校验持久卷边界。 |
+| `EPHEMERAL_STORAGE` | `0` | `1` 在首页和房间显示临时存储提示。数据库路径由 `DATA_DIR` 决定 |
 | `ROOM_IDLE_TTL_DAYS` | `30` | 常规闲置清理天数；`0` 表示关闭全部自动清理 |
 | `EMPTY_ROOM_TTL_HOURS` | `24` | 空房（从未连过 WS 或 0 对象）短周期清理小时数；`ROOM_IDLE_TTL_DAYS=0` 时同步关闭 |
 | `ROOM_IDLE_TTL_SECONDS` | *（空，仅 `NODE_ENV=test` 生效）* | 自动化测试专用短周期 TTL，生产环境启动时显式忽略 |

@@ -43,6 +43,7 @@ function parseOrigin(value: string, name: string): string {
 }
 
 function parseProxyCidrs(value: string): string[] {
+  if (value === "none") return [];
   return [
     ...new Set(
       value.split(",").map((input) => {
@@ -59,6 +60,24 @@ function parseProxyCidrs(value: string): string[] {
       }),
     ),
   ];
+}
+
+function parseFrameAncestors(value: string | undefined): string[] {
+  if (!value) return [];
+  const name = "CSP_FRAME_ANCESTORS";
+  if (/[\r\n]/u.test(value)) throw new Error(`${name} requires HTTPS origins`);
+  const origins = value.split(",").map((input) => {
+    const origin = input.replace(/^ +| +$/gu, "");
+    if (
+      /[\s;*'"]/u.test(origin) ||
+      !origin.startsWith("https://") ||
+      parseOrigin(origin, name) !== origin
+    ) {
+      throw new Error(`${name} requires exact HTTPS origins`);
+    }
+    return origin;
+  });
+  return [...new Set(origins)];
 }
 
 export function readConfig(env: NodeJS.ProcessEnv) {
@@ -124,6 +143,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
   );
 
   const instance: InstanceConfig = {
+    ephemeralStorage: integer("EPHEMERAL_STORAGE", 0, 0, 1) === 1,
     roomIdleTtlDays: integer(
       "ROOM_IDLE_TTL_DAYS",
       30,
@@ -164,6 +184,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     siteAddress,
     publicOrigin,
     allowedOrigins,
+    frameAncestors: parseFrameAncestors(env.CSP_FRAME_ANCESTORS),
     trustedProxyCidrs,
     wsOrigin: publicOrigin.replace(/^http/, "ws"),
     instance,

@@ -234,19 +234,32 @@ a {
   min-height: 100dvh;
   height: 100dvh;
   display: grid;
-  grid-template-rows: 62px 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   background: var(--bg-canvas);
+}
+.room-chrome {
+  min-width: 0;
+  z-index: 110;
 }
 .room-topbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  min-height: 62px;
   padding: 0 20px;
   border-bottom: 1px solid var(--glass-border);
   background: var(--glass-bg);
-  z-index: 110;
+}
+.room-storage-notice {
+  margin: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
 }
 .room-heading,
 .room-topbar-actions {

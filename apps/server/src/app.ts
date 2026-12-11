@@ -72,7 +72,7 @@ export function createApp(
     }
   });
 
-  const headers = buildSecurityHeaders(config.wsOrigin);
+  const headers = buildSecurityHeaders(config.wsOrigin, config.frameAncestors);
   app.addHook("onRequest", async (_request, reply) => {
     reply.headers(headers);
   });

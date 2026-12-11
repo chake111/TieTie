@@ -53,7 +53,7 @@ import {
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
-import { roomExpiryText } from "./room-links";
+import { roomStorageNotice } from "./room-links";
 
 interface Room {
   doc: Y.Doc;
@@ -79,7 +79,8 @@ export function RoomPage({
   const [room, setRoom] = useState<Room>();
   const [error, setError] = useState<"missing" | "unavailable">();
   const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
-  const [expiry, setExpiry] = useState<string>();
+  const [storageNotice, setStorageNotice] =
+    useState<ReturnType<typeof roomStorageNotice>>();
   const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [presence, setPresence] = useState<RoomAwareness>();
@@ -180,7 +181,7 @@ export function RoomPage({
         if (abort.signal.aborted) return;
         const title = normalizeTitle(info.title);
         setInitialTitle(title);
-        setExpiry(roomExpiryText(instance));
+        setStorageNotice(roomStorageNotice(instance));
         rememberRoom(roomId, title);
         if (
           typeof instance.maxObjectsSoftCap === "number" &&
@@ -333,9 +334,10 @@ export function RoomPage({
     ? (room?.view.title ?? initialTitle)
     : initialTitle;
 
+  const inviteUrl = new URL(`/r/${roomId}`, window.location.origin).href;
   async function copyInvite(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(inviteUrl);
       ui.setState({ toast: "邀请链接已复制" });
     } catch {
       setShowInviteLink(true);
@@ -372,23 +374,30 @@ export function RoomPage({
 
   return (
     <div className="room-page">
-      <TopBar
-        title={title}
-        expiry={expiry}
-        identity={identity}
-        members={members}
-        onNickname={renameIdentity}
-        status={status}
-        undo={room?.undo}
-        canEdit={editable}
-        editing={editable && editing?.root === "meta"}
-        onEdit={() => ui.setState({ editing: { root: "meta" } })}
-        onExit={() => ui.setState({ editing: undefined })}
-        onLimit={() => ui.setState({ toast: "白板标题最多 100 个字符" })}
-        onInvite={() => {
-          void copyInvite();
-        }}
-      />
+      <div className="room-chrome">
+        <TopBar
+          title={title}
+          expiry={
+            storageNotice?.kind === "expiry" ? storageNotice.text : undefined
+          }
+          identity={identity}
+          members={members}
+          onNickname={renameIdentity}
+          status={status}
+          undo={room?.undo}
+          canEdit={editable}
+          editing={editable && editing?.root === "meta"}
+          onEdit={() => ui.setState({ editing: { root: "meta" } })}
+          onExit={() => ui.setState({ editing: undefined })}
+          onLimit={() => ui.setState({ toast: "白板标题最多 100 个字符" })}
+          onInvite={() => {
+            void copyInvite();
+          }}
+        />
+        {storageNotice?.kind === "temporary" && (
+          <p className="room-storage-notice">{storageNotice.text}</p>
+        )}
+      </div>
       {room && status?.hasLoadedSnapshot ? (
         <CanvasStage
           doc={room.doc}
@@ -503,7 +512,7 @@ export function RoomPage({
           <input
             id="invite-url"
             readOnly
-            value={window.location.href}
+            value={inviteUrl}
             onFocus={(event) => event.currentTarget.select()}
           />
           <button

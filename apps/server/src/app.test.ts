@@ -47,6 +47,7 @@ it("checks live SQLite, keeps public config explicit and logs only a room hash",
     });
     const config = await app.inject("/api/config");
     expect(config.json()).toEqual({
+      ephemeralStorage: false,
       roomIdleTtlDays: 0,
       emptyRoomTtlHours: 24,
       maxObjectsSoftCap: 500,

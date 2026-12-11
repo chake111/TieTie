@@ -9,6 +9,7 @@ it("loads the documented persistence and gateway defaults", () => {
     siteAddress: ":80",
     publicOrigin: "http://localhost:8080",
     allowedOrigins: ["http://localhost:8080"],
+    frameAncestors: [],
     trustedProxyCidrs: ["172.28.0.0/24", "127.0.0.1/32", "::1/128"],
     sweeperIntervalMs: 3_600_000,
     flushDebounceMs: 500,
@@ -29,6 +30,7 @@ it("loads the documented persistence and gateway defaults", () => {
     syncRatePerSecond: 40,
     maxWsBufferedBytes: 8_388_608,
     instance: {
+      ephemeralStorage: false,
       roomIdleTtlDays: 30,
       emptyRoomTtlHours: 24,
       maxRoomStorageBytes: 4_194_304,
@@ -36,6 +38,46 @@ it("loads the documented persistence and gateway defaults", () => {
     },
   });
   expect(config.roomIdleTtlSeconds).toBeUndefined();
+});
+
+it("keeps frame ancestors, WebSocket origins and direct-peer mode independent", () => {
+  expect(
+    readConfig({
+      PUBLIC_ORIGIN: "https://tietie.example.org",
+      CSP_FRAME_ANCESTORS: "https://modelscope.cn, https://www.modelscope.cn",
+      TRUSTED_PROXY_CIDRS: "none",
+      EPHEMERAL_STORAGE: "1",
+    }),
+  ).toMatchObject({
+    allowedOrigins: ["https://tietie.example.org"],
+    frameAncestors: ["https://modelscope.cn", "https://www.modelscope.cn"],
+    trustedProxyCidrs: [],
+    instance: { ephemeralStorage: true },
+  });
+  expect(() => readConfig({ TRUSTED_PROXY_CIDRS: "" })).toThrow(
+    /TRUSTED_PROXY_CIDRS/,
+  );
+  expect(() => readConfig({ EPHEMERAL_STORAGE: "2" })).toThrow(
+    /EPHEMERAL_STORAGE/,
+  );
+});
+
+it.each([
+  "*",
+  "http://modelscope.cn",
+  "https://*.modelscope.cn",
+  "https://modelscope.cn/",
+  "https://modelscope.cn/a",
+  "https://user@modelscope.cn",
+  "https://modelscope.cn?a=1",
+  "https://modelscope.cn#",
+  "https://modelscope.cn;foo",
+  "https://modelscope.cn\n,https://www.modelscope.cn",
+  "https://modelscope.cn,",
+])("rejects invalid CSP frame ancestor input %j", (value) => {
+  expect(() => readConfig({ CSP_FRAME_ANCESTORS: value })).toThrow(
+    /CSP_FRAME_ANCESTORS/,
+  );
 });
 
 it("accepts a room budget up to four MiB, including the boundary", () => {
