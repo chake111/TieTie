@@ -43,6 +43,7 @@ export async function withCompose(
     sweepIntervalMs,
     emptyRoomTtlHours,
     roomMemoryIdleMs,
+    getRoomRatePerMinute,
     profileScript,
     appCpus,
     browserSuite = false,
@@ -52,6 +53,7 @@ export async function withCompose(
     sweepIntervalMs?: number;
     emptyRoomTtlHours?: number;
     roomMemoryIdleMs?: number;
+    getRoomRatePerMinute?: number;
     profileScript?: string;
     appCpus?: number;
     browserSuite?: boolean;
@@ -124,12 +126,13 @@ export async function withCompose(
   }
 
   try {
-    const ttl = [
+    const settings = [
       ["ROOM_IDLE_TTL_DAYS", idleTtlDays],
       ["ROOM_IDLE_TTL_SECONDS", idleTtlSeconds],
       ["SWEEPER_INTERVAL_MS", sweepIntervalMs],
       ["EMPTY_ROOM_TTL_HOURS", emptyRoomTtlHours],
       ["ROOM_MEMORY_IDLE_MS", roomMemoryIdleMs],
+      ["GET_ROOM_RATE_PER_MIN", getRoomRatePerMinute],
       ["NODE_ENV", idleTtlSeconds === undefined ? undefined : "test"],
     ]
       .filter(([, value]) => value !== undefined)
@@ -143,7 +146,9 @@ export async function withCompose(
     // eslint-disable-next-line security/detect-non-literal-fs-filename
     await writeFile(
       appEnv,
-      `DATA_DIR=/data/boards\nTRUSTED_PROXY_CIDRS=${subnet}\n` + ttl + traffic,
+      `DATA_DIR=/data/boards\nTRUSTED_PROXY_CIDRS=${subnet}\n` +
+        settings +
+        traffic,
     );
     if (needsOverlay) {
       const command = profileScript
