@@ -338,7 +338,8 @@ export class WsGateway {
         this.#publishStorage(session, !wasFull);
       }
       if (code === ErrorCode.STORAGE_CAPACITY_EXCEEDED) {
-        if (!this.publishSiteStorage()) this.#publishStorage(session, false);
+        if (!this.publishSiteStorage() || !this.rooms.siteStorageFull)
+          this.#sendBinary(session, this.#storageFrame(session, true));
       }
       // eslint-disable-next-line security/detect-object-injection -- the room manager returns a closed set of error codes.
       this.#closeSession(session, WsCloseCode[code], code);

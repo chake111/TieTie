@@ -107,7 +107,7 @@ export class RoomManager {
     return (
       !this.#cancelReclaim &&
       this.#store.countRooms() < this.#config.maxTotalRooms &&
-      this.#usedDiskBytes() < this.#config.maxStorageBytes
+      !this.siteStorageFull
     );
   }
 
@@ -263,13 +263,12 @@ export class RoomManager {
         );
       const diskBytes = this.#store.diskBytes();
       const pendingBytes = this.#pendingBytes();
+      const usedBytes = diskBytes + pendingBytes + this.#config.walReserveBytes;
+      const siteFull =
+        this.#siteBlocked || usedBytes >= this.#config.maxStorageBytes;
       const siteLimited =
-        this.#siteBlocked ||
-        diskBytes +
-          pendingBytes +
-          this.#config.walReserveBytes +
-          update.byteLength >=
-          this.#config.maxStorageBytes;
+        siteFull ||
+        usedBytes + update.byteLength >= this.#config.maxStorageBytes;
       const compact =
         siteLimited ||
         full ||
@@ -286,7 +285,7 @@ export class RoomManager {
             ) >
             this.#config.maxStorageBytes)
       ) {
-        this.#siteBlocked = true;
+        if (siteFull) this.#siteBlocked = true;
         return ErrorCode.STORAGE_CAPACITY_EXCEEDED;
       }
       if (full ? !deletion : snapshot.byteLength > limit) {
@@ -312,7 +311,7 @@ export class RoomManager {
       }
       current.encodedBytes = snapshot.byteLength;
       if (siteLimited) {
-        this.#siteBlocked = true;
+        if (siteFull || this.siteStorageFull) this.#siteBlocked = true;
         this.#scheduleReclaim(current.id, 0);
       }
       return undefined;
