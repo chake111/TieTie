@@ -36,6 +36,8 @@ type ConnectResult =
       code:
         | typeof ErrorCode.ROOM_NOT_FOUND
         | typeof ErrorCode.ROOM_FULL
+        | typeof ErrorCode.IP_ROOM_CONN_LIMIT
+        | typeof ErrorCode.IP_GLOBAL_CONN_LIMIT
         | typeof ErrorCode.SERVER_SHUTDOWN;
     };
 
@@ -56,6 +58,8 @@ export interface RoomDescription {
 
 export class RoomManager {
   readonly #rooms = new Map<string, ManagedRoom>();
+  readonly #connectionIps = new WeakMap<object, string>();
+  readonly #ipConnections = new Map<string, number>();
   readonly #store: SqliteRoomStore;
   readonly #config: ReturnType<typeof readConfig>;
   readonly #clock: Clock;
@@ -105,7 +109,7 @@ export class RoomManager {
     };
   }
 
-  connect(id: string, connection: object): ConnectResult {
+  connect(id: string, connection: object, ipKey = "unknown"): ConnectResult {
     if (this.#stopping) return { ok: false, code: ErrorCode.SERVER_SHUTDOWN };
     const current = this.#rooms.get(id);
     if (!this.#availableMetadata(id, current)) {
@@ -113,6 +117,19 @@ export class RoomManager {
     }
     if (current?.connections.has(connection))
       return { ok: true, room: current };
+    if (
+      (this.#ipConnections.get(ipKey) ?? 0) >=
+      this.#config.maxConnectionsPerIpGlobal
+    ) {
+      return { ok: false, code: ErrorCode.IP_GLOBAL_CONN_LIMIT };
+    }
+    let inRoom = 0;
+    for (const peer of current?.connections ?? []) {
+      if (this.#connectionIps.get(peer) === ipKey) inRoom++;
+    }
+    if (inRoom >= this.#config.maxConnectionsPerIpPerRoom) {
+      return { ok: false, code: ErrorCode.IP_ROOM_CONN_LIMIT };
+    }
     if (
       current &&
       current.connections.size >= this.#config.instance.maxConnectionsPerRoom
@@ -124,7 +141,7 @@ export class RoomManager {
       this.#store.markConnected(id, this.#clock.now());
       current.cancelIdle?.();
       current.cancelIdle = undefined;
-      current.connections.add(connection);
+      this.#addConnection(current, connection, ipKey);
       return { ok: true, room: current };
     }
 
@@ -138,14 +155,27 @@ export class RoomManager {
       room.doc.destroy();
       throw error;
     }
-    room.connections.add(connection);
+    this.#addConnection(room, connection, ipKey);
     this.#rooms.set(id, room);
     return { ok: true, room };
+  }
+
+  #addConnection(room: ManagedRoom, connection: object, ipKey: string): void {
+    room.connections.add(connection);
+    this.#connectionIps.set(connection, ipKey);
+    this.#ipConnections.set(ipKey, (this.#ipConnections.get(ipKey) ?? 0) + 1);
   }
 
   disconnect(room: ActiveRoom, connection: object): void {
     const current = this.#rooms.get(room.id);
     if (current !== room || !current.connections.delete(connection)) return;
+    const ipKey = this.#connectionIps.get(connection);
+    if (ipKey) {
+      const count = this.#ipConnections.get(ipKey) ?? 0;
+      if (count <= 1) this.#ipConnections.delete(ipKey);
+      else this.#ipConnections.set(ipKey, count - 1);
+      this.#connectionIps.delete(connection);
+    }
     if (this.#stopping || current.connections.size > 0) return;
 
     current.persistence.touch();

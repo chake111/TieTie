@@ -33,11 +33,15 @@ export interface ComposeStack {
 
 export async function withCompose(
   use: (stack: ComposeStack) => Promise<void>,
-  { idleTtlDays }: { idleTtlDays?: number } = {},
+  {
+    idleTtlDays,
+    browserSuite = false,
+  }: { idleTtlDays?: number; browserSuite?: boolean } = {},
 ): Promise<void> {
   const project = "tietie-e2e-" + randomUUID().slice(0, 8);
   const port = await localPort();
   const origin = "http://127.0.0.1:" + port;
+  const subnet = `10.252.${randomInt(1, 255)}.0/24`;
   const folder = await mkdtemp(join(tmpdir(), project));
   const appEnv = join(folder, "app.env");
   const prefix = [
@@ -52,7 +56,7 @@ export async function withCompose(
   const env = {
     ...process.env,
     LOCAL_PORT: String(port),
-    INTERNAL_SUBNET: `10.252.${randomInt(1, 255)}.0/24`,
+    INTERNAL_SUBNET: subnet,
     APP_ENV_FILE: appEnv,
     PORT: "3000",
     SITE_ADDRESS: ":80",
@@ -85,9 +89,16 @@ export async function withCompose(
   try {
     const ttl =
       idleTtlDays === undefined ? "" : `ROOM_IDLE_TTL_DAYS=${idleTtlDays}\n`;
+    // The browser worker runs many independent rooms through one local proxy address.
+    const traffic = browserSuite
+      ? "CREATE_ROOM_RATE_PER_MIN=60\nWS_HANDSHAKE_RATE_PER_MIN=240\n"
+      : "";
     // Override only the environment file of this disposable project.
     // eslint-disable-next-line security/detect-non-literal-fs-filename
-    await writeFile(appEnv, "DATA_DIR=/data/boards\n" + ttl);
+    await writeFile(
+      appEnv,
+      `DATA_DIR=/data/boards\nTRUSTED_PROXY_CIDRS=${subnet}\n` + ttl + traffic,
+    );
     await compose(
       ["up", "-d", "--build", "--wait", "--wait-timeout", "90"],
       130_000,

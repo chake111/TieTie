@@ -24,6 +24,12 @@ import type { readConfig } from "../config.js";
 import { hashRoomIdForLog } from "../logger.js";
 import type { ActiveRoom, RoomManager } from "../rooms/room-manager.js";
 import { isAllowedWsOrigin } from "../security/headers.js";
+import type { createIpKey } from "../security/ip-key.js";
+import {
+  retrySeconds,
+  type RateLimits,
+  type TokenBucket,
+} from "../security/rate-limiter.js";
 import {
   encodeAwarenessRemoval,
   readAwarenessUpdate,
@@ -46,6 +52,8 @@ interface Session {
   readonly socket: WebSocket;
   readonly room: ActiveRoom;
   readonly chunks: ChunkReassembler;
+  readonly awarenessBucket: TokenBucket;
+  readonly syncBucket: TokenBucket;
   presence?: Presence;
   lastSequence: number;
   closing: boolean;
@@ -69,11 +77,14 @@ function readSyncPayload(payload: Uint8Array) {
 
 function rejectUpgrade(
   socket: Duplex,
-  status: "403 Forbidden" | "404 Not Found",
+  status: "403 Forbidden" | "404 Not Found" | "429 Too Many Requests",
+  retryAfterSec?: number,
 ) {
   socket.once("error", () => socket.destroy());
+  const retry =
+    retryAfterSec === undefined ? "" : `Retry-After: ${retryAfterSec}\r\n`;
   socket.end(
-    `HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+    `HTTP/1.1 ${status}\r\nConnection: close\r\n${retry}Content-Length: 0\r\n\r\n`,
   );
 }
 
@@ -94,6 +105,8 @@ export class WsGateway {
     private readonly config: ReturnType<typeof readConfig>,
     private readonly clock: Clock,
     private readonly logger: FastifyBaseLogger,
+    private readonly ipKey: ReturnType<typeof createIpKey>,
+    private readonly limits: RateLimits,
   ) {
     server.on("upgrade", this.#upgrade);
   }
@@ -137,16 +150,26 @@ export class WsGateway {
       rejectUpgrade(socket, "403 Forbidden");
       return;
     }
+    const ipKey = this.ipKey(
+      request.socket.remoteAddress,
+      request.headers["x-real-ip"],
+    );
+    const delay = this.limits.handshakeDelay(ipKey);
+    if (delay > 0) {
+      this.#logRejection(roomId, 429);
+      rejectUpgrade(socket, "429 Too Many Requests", retrySeconds(delay));
+      return;
+    }
     this.#wss.handleUpgrade(request, socket, head, (ws) =>
-      this.#accept(ws, roomId),
+      this.#accept(ws, roomId, ipKey),
     );
   };
 
-  #accept(socket: WebSocket, roomId: string): void {
+  #accept(socket: WebSocket, roomId: string, ipKey: string): void {
     // ws already closes the transport for invalid framing, including 1009.
     socket.on("error", () => {});
     try {
-      const result = this.rooms.connect(roomId, socket);
+      const result = this.rooms.connect(roomId, socket, ipKey);
       if (!result.ok) {
         const close = WsCloseCode[result.code];
         this.#logRejection(roomId, close);
@@ -158,6 +181,7 @@ export class WsGateway {
         id: ++this.#nextId,
         socket,
         room,
+        ...this.limits.sessionBuckets(),
         closing: false,
         lastSequence: 0,
         chunks: new ChunkReassembler(this.clock, () =>
@@ -213,7 +237,23 @@ export class WsGateway {
     if (session.closing) return;
     try {
       if (!binary) throw new RangeError("Expected binary frame");
-      const frame = decodeFrame(rawBytes(data));
+      const bytes = rawBytes(data);
+      const now = this.clock.now();
+      const kind = bytes.at(0);
+      if (kind === FrameType.AWARENESS && session.awarenessBucket.take(now) > 0)
+        return;
+      if (
+        (kind === FrameType.SYNC || kind === FrameType.SYNC_CHUNK) &&
+        session.syncBucket.take(now) > 0
+      ) {
+        this.#closeSession(
+          session,
+          WsCloseCode.RATE_LIMITED,
+          ErrorCode.RATE_LIMITED,
+        );
+        return;
+      }
+      const frame = decodeFrame(bytes);
       switch (frame.type) {
         case FrameType.SYNC:
           if (session.chunks.active)
@@ -226,11 +266,12 @@ export class WsGateway {
           break;
         }
         case FrameType.AWARENESS:
-          this.#onAwareness(session, frame.payload);
+          if (!this.#onAwareness(session, frame.payload)) return;
           break;
         default:
           throw new RangeError("Unexpected client frame");
       }
+      if (!session.closing) this.#refreshHeartbeat(session);
     } catch {
       this.#closeProtocol(session);
     }
@@ -284,24 +325,24 @@ export class WsGateway {
     });
   }
 
-  #onAwareness(session: Session, payload: Uint8Array): void {
+  #onAwareness(session: Session, payload: Uint8Array): boolean {
     const update = readAwarenessUpdate(payload);
-    if (!update) return;
+    if (!update) return false;
     const prior = session.presence;
     if (!prior) {
-      if (update.isRemoval) return;
+      if (update.isRemoval) return false;
       for (const connection of session.room.connections) {
         if (
           this.#sessions.get(connection)?.presence?.clientId === update.clientId
         )
-          return;
+          return false;
       }
     } else if (
       prior.clientId !== update.clientId ||
       update.clock < prior.clock ||
       (update.clock === prior.clock && (!update.isRemoval || !prior.frame))
     ) {
-      return;
+      return false;
     }
     const frame = encodeFrame({ type: FrameType.AWARENESS, payload });
     session.presence = {
@@ -310,6 +351,7 @@ export class WsGateway {
       frame: update.isRemoval ? undefined : frame,
     };
     for (const peer of this.#peers(session)) this.#sendBinary(peer, frame);
+    return true;
   }
 
   *#peers(session: Session): Iterable<Session> {

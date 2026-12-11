@@ -8,6 +8,8 @@ import { registerRoutes } from "./http/routes.js";
 import { hashRoomFromRequestPath, hashRoomIdForLog } from "./logger.js";
 import { RoomManager } from "./rooms/room-manager.js";
 import { buildSecurityHeaders } from "./security/headers.js";
+import { createIpKey } from "./security/ip-key.js";
+import { RateLimits } from "./security/rate-limiter.js";
 import { SqliteRoomStore } from "./storage/sqlite-store.js";
 import { WsGateway } from "./ws/ws-gateway.js";
 
@@ -29,7 +31,17 @@ export function createApp(
       code: "SQLITE_WRITE_FAILED",
     });
   });
-  const gateway = new WsGateway(app.server, rooms, config, clock, app.log);
+  const ipKey = createIpKey(config.trustedProxyCidrs);
+  const limits = new RateLimits(config, clock);
+  const gateway = new WsGateway(
+    app.server,
+    rooms,
+    config,
+    clock,
+    app.log,
+    ipKey,
+    limits,
+  );
   app.decorate("roomManager", rooms);
   app.addHook("preClose", async () => {
     rooms.beginShutdown();
@@ -83,7 +95,7 @@ export function createApp(
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ code: "NOT_FOUND" }),
   );
-  registerRoutes(app, db, rooms, config.instance);
+  registerRoutes(app, db, rooms, config.instance, ipKey, limits);
   return app;
 }
 

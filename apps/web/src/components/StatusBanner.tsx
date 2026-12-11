@@ -12,9 +12,10 @@ function statusNotice(status: SyncStatus): string | undefined {
     case "IP_GLOBAL_CONN_LIMIT":
       return "当前设备连接数过多，请关闭多余标签页。";
     case "PROTOCOL_ERROR":
-    case "PAYLOAD_TOO_LARGE":
     case "RATE_LIMITED":
       return "同步遇到问题，请刷新页面后重试。";
+    case "PAYLOAD_TOO_LARGE":
+      return "同步数据包异常超限，请刷新页面后重试。";
     case "SERVER_BUSY":
       return "服务繁忙。未同步的改动仍保存在此页面。";
     case "STORAGE_CAPACITY_EXCEEDED":

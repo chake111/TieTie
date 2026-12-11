@@ -541,3 +541,173 @@ it("drops a peer over the outbound buffer limit and persists activity in order",
     doc.destroy();
   }
 });
+
+function viaProxy(address: string): WebSocket.ClientOptions {
+  return { origin: ORIGIN, headers: { "X-Real-IP": address } };
+}
+
+function rejectedUpgrade(peer: Peer): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    peer.socket.once("unexpected-response", (_request, response) => {
+      response.resume();
+      peer.socket.terminate();
+      resolve(response.statusCode);
+    });
+  });
+}
+
+it("enforces independent minute and day creation limits and refills the lookup bucket", async () => {
+  const { clock, advance } = manualClock();
+  const { app, roomId } = await fixture(clock);
+  const make = () =>
+    app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      remoteAddress: "192.0.2.20",
+    });
+  let lastRoom = "";
+  for (let minute = 0; minute < 6; minute++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const reply = await make();
+      expect(reply.statusCode).toBe(201);
+      lastRoom = reply.json<{ roomId: string }>().roomId;
+    }
+    if (minute === 0) {
+      const denied = await make();
+      expect(denied.statusCode).toBe(429);
+      expect(denied.headers["retry-after"]).toBe("60");
+      expect(denied.json()).toEqual({
+        code: "RATE_LIMITED",
+        retryAfterSec: 60,
+      });
+    }
+    advance(60_000);
+  }
+  const daily = await make();
+  expect(daily.statusCode).toBe(429);
+  expect(daily.headers["retry-after"]).toBe(String(86_400 - 6 * 60));
+  await roomId();
+  const lookup = () =>
+    app.inject({ url: "/api/rooms/" + lastRoom, remoteAddress: "192.0.2.20" });
+  for (let attempt = 0; attempt < 20; attempt++) {
+    expect((await lookup()).statusCode).toBe(200);
+  }
+  expect((await lookup()).statusCode).toBe(429);
+  advance(1_000);
+  expect((await lookup()).statusCode).toBe(200);
+});
+
+it("rejects extra upgrades before opening a websocket and checks Origin first", async () => {
+  const { clock, advance } = manualClock();
+  const { connect, roomId } = await fixture(clock);
+  const id = await roomId();
+  const options = viaProxy("192.0.2.25");
+  const peers = Array.from({ length: 10 }, () =>
+    connect("nonexistent-id", options),
+  );
+  const missing = await Promise.all(peers.map(({ closed }) => closed));
+  expect(missing).toEqual(
+    Array.from({ length: 10 }, () => ({
+      code: 4404,
+      reason: "ROOM_NOT_FOUND",
+    })),
+  );
+  expect(await rejectedUpgrade(connect(id, options))).toBe(429);
+  expect(
+    await rejectedUpgrade(
+      connect(id, { ...options, origin: "https://other.example.org" }),
+    ),
+  ).toBe(403);
+  advance(2_000);
+  await ready(connect(id, options));
+});
+
+it("enforces the per-room IP limit and releases a slot when the connection closes", async () => {
+  const { connect, roomId } = await fixture();
+  const id = await roomId();
+  const options = viaProxy("2001:db8:22:1::1");
+  const peers = Array.from({ length: 8 }, () => connect(id, options));
+  await Promise.all(peers.map(ready));
+  const denied = connect(id, viaProxy("2001:db8:22:1::2"));
+  expect(await denied.closed).toEqual({
+    code: 4429,
+    reason: "IP_ROOM_CONN_LIMIT",
+  });
+  peers[0]!.socket.close();
+  await peers[0]!.closed;
+  await ready(connect(id, options));
+});
+
+it("enforces the global IP limit across rooms and restores a slot on close", async () => {
+  const { clock, advance } = manualClock();
+  const { connect, roomId } = await fixture(clock);
+  const rooms = await Promise.all(Array.from({ length: 5 }, roomId));
+  const options = viaProxy("192.0.2.30");
+  const opened: Peer[] = [];
+  for (const id of rooms.slice(0, 4)) {
+    for (let index = 0; index < 8; index++) {
+      const peer = connect(id, options);
+      await ready(peer);
+      opened.push(peer);
+      // The default handshake bucket replenishes one token every two seconds.
+      advance(2_000);
+    }
+  }
+  expect(await connect(rooms[4]!, options).closed).toEqual({
+    code: 4429,
+    reason: "IP_GLOBAL_CONN_LIMIT",
+  });
+  opened[0]!.socket.close();
+  await opened[0]!.closed;
+  await ready(connect(rooms[4]!, options));
+});
+
+it("enforces the room limit after all five addresses have eight connections", async () => {
+  const { connect, roomId } = await fixture();
+  const id = await roomId();
+  const peers = Array.from({ length: 40 }, (_, index) =>
+    connect(id, viaProxy("192.0.2." + (40 + Math.floor(index / 8)))),
+  );
+  await Promise.all(peers.map(ready));
+  expect(await connect(id, viaProxy("192.0.2.45")).closed).toEqual({
+    code: 4409,
+    reason: "ROOM_FULL",
+  });
+  peers[0]!.socket.close();
+  await peers[0]!.closed;
+  await ready(connect(id, viaProxy("192.0.2.45")));
+});
+
+it("silently discards excess awareness but closes excess sync from the same connection", async () => {
+  const { clock, advance } = manualClock();
+  const { connect, roomId } = await fixture(clock);
+  const id = await roomId();
+  const sender = connect(id);
+  const observer = connect(id);
+  await Promise.all([ready(sender), ready(observer)]);
+  for (let index = 1; index <= 41; index++) {
+    sender.socket.send(awarenessState(100, index, { nickname: String(index) }));
+  }
+  const doc = new Y.Doc();
+  try {
+    sendStep1(sender, doc);
+    await vi.waitFor(() => expect(sender.frames).toHaveLength(3));
+    await vi.waitFor(() =>
+      expect(
+        observer.frames.filter(({ type }) => type === FrameType.AWARENESS),
+      ).toHaveLength(40),
+    );
+    expect(sender.socket.readyState).toBe(WebSocket.OPEN);
+    advance(40);
+    sender.socket.send(awarenessState(100, 42, { nickname: "refill" }));
+    await vi.waitFor(() =>
+      expect(
+        observer.frames.filter(({ type }) => type === FrameType.AWARENESS),
+      ).toHaveLength(41),
+    );
+    for (let index = 0; index < 101; index++) sendStep1(sender, doc);
+    expect(await sender.closed).toEqual({ code: 1008, reason: "RATE_LIMITED" });
+  } finally {
+    doc.destroy();
+  }
+});

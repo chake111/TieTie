@@ -1,16 +1,28 @@
 import { fileURLToPath } from "node:url";
 import type Database from "better-sqlite3";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { ErrorCode, type InstanceConfig } from "@tietie/shared";
 import { hashRoomIdForLog } from "../logger.js";
 import type { RoomManager } from "../rooms/room-manager.js";
+import type { createIpKey } from "../security/ip-key.js";
+import { retrySeconds, type RateLimits } from "../security/rate-limiter.js";
+
+function limitResponse(reply: FastifyReply, delay: number) {
+  const retryAfterSec = retrySeconds(delay);
+  return reply.header("Retry-After", String(retryAfterSec)).code(429).send({
+    code: ErrorCode.RATE_LIMITED,
+    retryAfterSec,
+  });
+}
 
 export function registerRoutes(
   app: FastifyInstance,
   db: Database.Database,
   rooms: RoomManager,
   instance: InstanceConfig,
+  ipKey: ReturnType<typeof createIpKey>,
+  limits: RateLimits,
 ): void {
   app.get("/healthz", async () => ({ status: "ok" }));
   app.get("/readyz", async (_request, reply) => {
@@ -30,6 +42,10 @@ export function registerRoutes(
   app.post("/api/rooms", async (request, reply) => {
     if (rooms.stopping)
       return reply.code(503).send({ code: ErrorCode.SERVER_SHUTDOWN });
+    const delay = limits.creationDelay(
+      ipKey(request.raw.socket.remoteAddress, request.headers["x-real-ip"]),
+    );
+    if (delay > 0) return limitResponse(reply, delay);
     const { id, title, createdAt } = rooms.createRoom();
     request.log.info({
       event: "room_created",
@@ -44,6 +60,10 @@ export function registerRoutes(
   app.get<{ Params: { "*": string } }>(
     "/api/rooms/*",
     async (request, reply) => {
+      const delay = limits.lookupDelay(
+        ipKey(request.raw.socket.remoteAddress, request.headers["x-real-ip"]),
+      );
+      if (delay > 0) return limitResponse(reply, delay);
       const room = rooms.describeRoom(request.params["*"]);
       if (!room)
         return reply.code(404).send({ code: ErrorCode.ROOM_NOT_FOUND });

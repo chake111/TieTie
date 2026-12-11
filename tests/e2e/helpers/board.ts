@@ -17,7 +17,7 @@ export const test = playwright.extend<object, { stack: ComposeStack }>({
   stack: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads fixture dependencies from this pattern.
     async ({}, use) => {
-      await withCompose(use);
+      await withCompose(use, { browserSuite: true });
     },
     { scope: "worker", timeout: 180_000 },
   ],
