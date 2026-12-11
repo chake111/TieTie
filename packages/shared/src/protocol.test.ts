@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { ChunkReassembler } from "./chunk-reassembler.js";
 import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
@@ -127,6 +128,36 @@ it("slices and reassembles in order with exact transfer metadata", () => {
   expect(() => encodeSyncFrames(new Uint8Array(4_259_841), 0, 123)).toThrow(
     RangeError,
   );
+});
+
+it("keeps two otherwise compatible in-memory sync transfers separate", () => {
+  const payload = new Uint8Array(120_001);
+  const decodeChunks = (transferId: number) =>
+    encodeSyncFrames(payload, 18, transferId).map((bytes) => {
+      const frame = decodeFrame(bytes);
+      if (frame.type !== FrameType.SYNC_CHUNK)
+        throw new Error("Expected chunk");
+      return frame;
+    });
+  const [first, second, third] = decodeChunks(123);
+  const [, otherSecond] = decodeChunks(124);
+  if (!first || !second || !third || !otherSecond)
+    throw new Error("Expected three chunks per transfer");
+
+  const stream = new ChunkReassembler({ setTimeout: () => () => {} }, () => {});
+  expect(() => reassembleSyncChunks([first, otherSecond, third])).toThrow(
+    RangeError,
+  );
+  expect(stream.add(first)).toBeUndefined();
+  expect(() => stream.add(otherSecond)).toThrow(RangeError);
+  expect(stream.active).toBe(false);
+  expect(stream.add(first)).toBeUndefined();
+  expect(stream.add(second)).toBeUndefined();
+  expect(stream.add(third)).toEqual({
+    type: FrameType.SYNC,
+    clientSeq: 18,
+    payload,
+  });
 });
 
 it("rejects incomplete or inconsistent frames", () => {
