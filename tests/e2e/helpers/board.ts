@@ -1,0 +1,168 @@
+import {
+  test as playwright,
+  expect,
+  type Browser,
+  type Locator,
+  type Page,
+  type WebSocketRoute,
+} from "@playwright/test";
+import {
+  decodeFrame,
+  FrameType,
+  type ProtocolFrame,
+} from "../../../packages/shared/src/protocol";
+import { withCompose, type ComposeStack } from "./compose";
+
+export const test = playwright.extend<object, { stack: ComposeStack }>({
+  stack: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright reads fixture dependencies from this pattern.
+    async ({}, use) => {
+      await withCompose(use, { browserSuite: true });
+    },
+    { scope: "worker", timeout: 180_000 },
+  ],
+  baseURL: async ({ stack }, use) => {
+    await use(stack.origin);
+  },
+});
+
+export { expect };
+
+export const stage = (page: Page) =>
+  page.getByRole("region", { name: "白板画布" });
+export const notes = (page: Page) =>
+  page.getByRole("article", { name: "便签" });
+export const arrows = (page: Page) => page.locator("[data-arrow-path]");
+export const editor = (page: Page) =>
+  page.getByRole("textbox", { name: "编辑便签" });
+export const noteText = (note: Locator) => note.locator(".note-text");
+
+export async function createBoard(page: Page): Promise<string> {
+  await page.goto("/");
+  await page.getByRole("button", { name: "新建白板" }).click();
+  await expect(stage(page)).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+export async function openBoard(page: Page, path: string): Promise<void> {
+  await page.goto(path);
+  await expect(stage(page)).toBeVisible();
+}
+
+export async function withGuest(
+  browser: Browser,
+  baseURL: string | undefined,
+  visit: (page: Page) => Promise<void>,
+): Promise<void> {
+  const context = await browser.newContext({ baseURL });
+  try {
+    await visit(await context.newPage());
+  } finally {
+    await context.close();
+  }
+}
+
+export async function addNote(
+  page: Page,
+  x: number,
+  y: number,
+  text = "",
+): Promise<Locator> {
+  const tool = page.getByRole("button", { name: "便签", exact: true });
+  await tool.click();
+  const box = await stage(page).boundingBox();
+  if (!box) throw new Error("Board canvas missing");
+  await page.mouse.click(box.x + x, box.y + y);
+  await expect(tool).toHaveAttribute("aria-pressed", "false");
+  const selected = notes(page).and(page.locator(".is-selected"));
+  if (text) {
+    await selected.dblclick({ position: { x: 35, y: 25 } });
+    await editor(page).fill(text);
+    await editor(page).press("Escape");
+    await expect(noteText(selected)).toHaveText(text);
+  }
+  return notes(page).nth((await notes(page).count()) - 1);
+}
+
+export async function watchBrowser(page: Page) {
+  const csp: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().startsWith("CSP test ")) {
+      csp.push(message.text());
+    }
+  });
+  await page.addInitScript(() => {
+    window.addEventListener("securitypolicyviolation", (event) => {
+      console.error("CSP test " + event.violatedDirective);
+    });
+  });
+  return { csp, errors };
+}
+
+export function watchFrames(page: Page) {
+  const sent: ProtocolFrame[] = [];
+  const received: ProtocolFrame[] = [];
+  const acks: { sequence: number; receivedAtMs: number }[] = [];
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") sent.push(decodeFrame(payload));
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload === "string") return;
+      const frame = decodeFrame(payload);
+      received.push(frame);
+      if (frame.type === FrameType.SYNC_ACK) {
+        acks.push({ sequence: frame.ackedSeq, receivedAtMs: Date.now() });
+      }
+    });
+  });
+  return { sent, received, acks };
+}
+
+export function lastWrite(frames: ProtocolFrame[]): number {
+  return frames.reduce(
+    (seq, frame) =>
+      frame.type === FrameType.SYNC || frame.type === FrameType.SYNC_CHUNK
+        ? Math.max(seq, frame.clientSeq)
+        : seq,
+    0,
+  );
+}
+
+export async function waitForAck(
+  wire: ReturnType<typeof watchFrames>,
+  seq: number,
+  offset = 0,
+) {
+  const find = () =>
+    wire.acks.slice(offset).findLast(({ sequence }) => sequence === seq);
+  expect(seq).toBeGreaterThan(0);
+  await expect.poll(() => find()?.sequence).toBe(seq);
+  return find()!.receivedAtMs;
+}
+
+export async function controlNetwork(page: Page) {
+  let offline = false;
+  let active: WebSocketRoute | undefined;
+  await page.routeWebSocket("**/ws/*", (socket) => {
+    if (offline) {
+      void socket.close({ code: 1001 });
+    } else {
+      active = socket;
+      socket.connectToServer();
+    }
+  });
+  return {
+    async disconnect() {
+      offline = true;
+      await active?.close({ code: 1001 });
+      await page.context().setOffline(true);
+    },
+    async reconnect() {
+      await page.context().setOffline(false);
+      offline = false;
+    },
+  };
+}

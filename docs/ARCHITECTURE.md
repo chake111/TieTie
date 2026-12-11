@@ -49,6 +49,22 @@ flowchart LR
 | **反向代理** | Caddy v2 (`caddy:2-alpine`) | Apache-2.0 | 自动 HTTPS/WSS、`{remote_host}` 覆写 IP、RE2 脱敏日志与 7 天轮转 | [ADR-004](./adr/ADR-004-proxy-ratelimit-and-security.md) |
 | **测试与门禁** | Vitest + Testing Library + Playwright + ESLint（含 `eslint-plugin-security`）+ Prettier + `gitleaks` / `pnpm audit` | MIT / Apache-2.0 | 单测、集成测试、双浏览器上下文与多 IP 性能/安全自动化验收、CI 密钥/SCA/轻量 SAST 与护栏 diff 检查 | 阶段 2 |
 
+
+#### M1-01 已确认的直接依赖
+
+外部包来自 [npm 官方注册表](https://registry.npmjs.org/)。`@playwright/test` 使用 Apache-2.0 许可证，其余外部包使用 MIT 许可证。
+
+| 工作区 | 类型 | 依赖与版本 |
+| :--- | :--- | :--- |
+| 根目录 | 开发 | `@playwright/test@1.65.2`、`eslint-plugin-react-hooks@7.1.1`、`jsdom@29.1.1` |
+| `packages/shared`、`apps/server`、`apps/web` | 运行 | `yjs@13.6.33`、`y-protocols@1.0.7`、`lib0@0.2.120` |
+| `apps/server` | 运行 | `ws@8.23.2` |
+| `apps/server` | 开发 | `@types/ws@8.18.2` |
+| `apps/web` | 运行 | `zustand@5.1.0`、`@tietie/shared@workspace:*`（仓库内依赖） |
+| `apps/web` | 开发 | `@vitejs/plugin-react@6.3.1`、`tailwindcss@4.3.5`、`@tailwindcss/vite@4.3.5`、`@testing-library/react@16.3.3`、`@testing-library/dom@10.4.2`、`@testing-library/jest-dom@8.0.0` |
+
+根工作区的 Vitest 加载 `jsdom`，其版本兼容项目声明的 Node.js 22.13 下限。`@testing-library/dom` 是 React Testing Library 的同伴依赖。
+
 ---
 
 ## 2. 仓库目录结构与模块职责
@@ -243,7 +259,7 @@ interface TieTieYDocRoot {
 3. **注册连接与 `SESSION_READY` 门禁**：
    - 全部通过后在同一同步 tick 内加载（或复用内存）房间 `Y.Doc`、刷新 `last_active_at`、注册连接，并立即下发首帧：
      `0x04 CTRL { type: "SESSION_READY", isStorageFull, storageBytes, maxRoomStorageBytes, schemaVersion: 1, serverBuildId }`，随后发起 `y-protocols/sync` SyncStep1 双向握手与当前 Awareness 状态广播。
-   - **客户端状态机**：客户端在 `ws.onopen` 时保持 `HANDSHAKING` 态（**不立即发送离线队列、不清除离线横幅**），仅在收到 `SESSION_READY` 后校验 `schemaVersion` 兼容再切入 `CONNECTED` 态启动同步（若发现服务端 `schemaVersion` 高于客户端支持版本，弹出「应用已更新，请刷新页面」并禁止写入）。如此在服务端以 `4404/4409/4429/4503` 立即关断时，客户端能准确区分拒绝原因且不误丢离线缓存。
+   - **客户端状态机**：客户端在 `ws.onopen` 时进入 `HANDSHAKING`，收到 `SESSION_READY` 后校验 `schemaVersion`。版本兼容时进入 `CONNECTED` 并请求服务端快照。收到服务端的状态向量后，客户端从当前文档生成一次 SyncStep2，补齐服务端缺少的改动，随后按序发送新增编辑。版本不兼容时停止写入并提示刷新。
 
 #### 全量 WS Close Code 与客户端行为契约
 
@@ -255,10 +271,10 @@ interface TieTieYDocRoot {
 | `1008` | `RATE_LIMITED` / `PROTOCOL_ERROR` | CRDT Sync 通道超频、分片违规/超时、解码失败或 `pendingStructs` 缺失依赖 | 停止自动重连，弹出错误横幅并引导刷新恢复 |
 | `1009` | `PAYLOAD_TOO_LARGE` | 收到未分片且超过 `65,536` bytes 的单个 WS 帧 | 停止紧循环重连，弹出「同步数据包异常超限」提示 |
 | `4404` | `ROOM_NOT_FOUND` | 未知/非法格式房间 ID，或离线期间房间被 TTL 巡检清理 | **停止重连**；若此前已加载过本地白板则**保持本地只读视图供选中复制文本**并弹过期提示（刷新/关闭清空）；若首次进入则跳转「房间不存在或已过期」提示页 |
-| `4409` | `ROOM_FULL` | 房间已达 40 连接硬上限 | 停止自动重连，展示「房间人数已满，请稍后重试」 |
+| `4409` | `ROOM_FULL` | 房间已达 40 连接硬上限 | 保留本地改动，提示房间已满，提供手动重试 |
 | `4413` | `ROOM_STORAGE_FULL` / `STORAGE_CAPACITY_EXCEEDED` | 写入导致单房超 4 MB 或全站磁盘超 2048 MB 被服务端拒绝 | 停止原脏文档重传、提示本批未同步改动未能保存、解除对应 `beforeunload` 拦截、**销毁脏本地 `Y.Doc` 并用全新随机 `clientID` 重连拉取服务端权威全量快照**，进入满额只读保护态（仅允许删除释放空间） |
-| `4429` | `IP_ROOM_CONN_LIMIT` / `IP_GLOBAL_CONN_LIMIT` | 单 IP 同房已达 8 连接上限，或单 IP 全站已达 32 连接上限 | 停止自动重连，展示「当前设备连接数过多，请关闭多余标签页」 |
-| `4503` | `SERVER_BUSY` | 加载或写入预留超出内存预算，或房间槽位耗尽 | 保留本地文档、未确认队列及离页保护，展示「服务繁忙，请稍后重试」并提供手动重试按钮 |
+| `4429` | `IP_ROOM_CONN_LIMIT` / `IP_GLOBAL_CONN_LIMIT` | 单 IP 同房已达 8 连接上限，或单 IP 全站已达 32 连接上限 | 保留本地改动，提示关闭多余标签页，提供手动重试 |
+| `4503` | `SERVER_BUSY` | 加载或写入预留超出内存预算，或房间槽位耗尽 | 保留本地文档及未确认改动的离页保护，提示服务繁忙，提供手动重试 |
 
 ### 4.3 二进制帧信封、双向分片、写入确认（ACK）与 4 MB 满态协议
 
@@ -275,7 +291,7 @@ interface TieTieYDocRoot {
 #### `0x05 SYNC_ACK` 语义与持久化边界（支撑离线防护与 AC-9）
 - **触发时刻**：服务端在收到完整 `clientSeq ≥ 1` 的 SyncStep2/Update，且通过格式校验、全站/单房容量校验、成功执行 `Y.applyUpdate(room.doc, update)` 并压入房间 `pendingUpdates` 待落盘队列后，**立即**向发送连接下发 `0x05 SYNC_ACK`（不等待 500–1500 ms 的异步 SQLite 刷盘）。
 - **两层语义清晰分离**：
-  1. `SYNC_ACK` 代表**服务端内存接收与同房广播确认**；客户端据此更新 `lastAckedSeq`，仅当连接处于 `CONNECTED`、无未发离线队列且 `lastAckedSeq >= lastSentSeq` 时才清除「存在未同步改动」标记并解除 `beforeunload` 拦截；
+  1. `SYNC_ACK` 代表**服务端内存接收与同房广播确认**。连接处于 `CONNECTED`、本次连接已发出首个写批次、发送队列为空且 `lastAckedSeq >= lastSentSeq` 时，客户端解除未同步改动的 `beforeunload` 拦截。
   2. 真正 SQLite WAL（`synchronous = FULL`）落盘在其后 `≤ 1.5 s`（`FLUSH_MAX_WAIT_MS`）内提交；AC-9 `SIGKILL` 测试以客户端收到 `SYNC_ACK` 的时刻作为「服务端确认时刻」，加上 `max-wait (1.5 s) + 事务写盘 (< 0.1 s)` 形成严格的 `RPO ≤ 3 s` 闭环。
 
 #### 双向分片、发送端超限与接收护栏
@@ -364,7 +380,7 @@ sequenceDiagram
      3) 在单个 `ORIGIN_TEXT_EDIT` 事务中仅对 `[mappedStart, mappedEnd]` 执行删除并插入 `composedText`（已在 `yjs@13.6.33` 实测确认：初始 `ab` 选 `a` 替 `Z` 期间远端前插 `R` 收敛为 `RZb`、后插 `Q` 收敛为 `ZQb`、远端删 `a` 收敛为 `Zb`；注：若跨多字选区替换期间远端恰好在选区内部插字，替换选区将覆盖该区间，属协同替换选区的已知预期语义）；
      4) 按 Unicode 码点检查软上限，若因本次本地上屏超限仅截断本次溢出尾部并轻提示；
      5) 将最新 `yText.toString()` 回写 DOM，并利用 `Y.createRelativePositionFromTypeIndex` 将光标精确恢复至上屏词尾。
-3. **非组合态输入**：通过最小公共前后缀 Diff 写入 `yText`（事务源 `ORIGIN_TEXT_EDIT`），远端更新到达时用 `Y.RelativePosition` 保持本地光标选区不跳动。
+3. **非组合态输入**：优先用浏览器在 `beforeinput` 提供的编辑范围定位字符，在 `input` 时将实际修改写入 `yText`。远端更新到达时用 `Y.RelativePosition` 恢复本地选区。
 
 ### 5.3 连线并发去重、反向错开、原子删除与悬挂清理
 
@@ -489,7 +505,7 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | `MAX_TOTAL_ROOMS` | `5000` | 全站总房间数硬上限 |
 | `MAX_STORAGE_MB` | `2048` | 数据目录磁盘占用硬上限（MB，建房与写入双校验） |
 | `WAL_RESERVE_MB` | `64` | 全站磁盘预算为 SQLite WAL 预留的安全缓冲（MB） |
-| `MAX_ROOM_STORAGE_BYTES` | `4194304` | 单房持久化硬上限（4 MiB） |
+| `MAX_ROOM_STORAGE_BYTES` | `4194304` | 单房持久化上限，取值为 1 至 4,194,304 字节 |
 | `MAX_CONNS_PER_ROOM` | `40` | 单房最大并发 WS 连接 |
 | `MAX_CONNS_PER_IP_PER_ROOM` | `8` | 单 IP（IPv6 `/64`）单房最大并发 WS 连接 |
 | `MAX_CONNS_PER_IP_GLOBAL` | `32` | 单 IP（IPv6 `/64`）全站跨房最大并发 WS 连接 |

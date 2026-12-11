@@ -1,11 +1,17 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import pino from "pino";
+import * as Y from "yjs";
+import { getRoomRoots, UNTITLED_BOARD } from "@tietie/shared";
 import { expect, it } from "vitest";
-import { createApp } from "./app.js";
+import { createApp, shutdown } from "./app.js";
+import { systemClock } from "./clock.js";
 import { readConfig } from "./config.js";
+import type { RoomManager } from "./rooms/room-manager.js";
 import { openStore } from "./storage.js";
+import { restoreRoomDoc, SqliteRoomStore } from "./storage/sqlite-store.js";
 
 it("checks live SQLite, keeps public config explicit and logs only a room hash", async () => {
   const directory = mkdtempSync(join(tmpdir(), "tietie-test-"));
@@ -26,6 +32,14 @@ it("checks live SQLite, keeps public config explicit and logs only a room hash",
   try {
     expect(db.pragma("journal_mode", { simple: true })).toBe("wal");
     expect(db.pragma("auto_vacuum", { simple: true })).toBe(2);
+    expect(
+      db
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('rooms', 'room_updates') ORDER BY name",
+        )
+        .pluck()
+        .all(),
+    ).toEqual(["room_updates", "rooms"]);
     expect((await app.inject("/readyz")).json()).toEqual({
       status: "ready",
       activeRooms: 0,
@@ -74,4 +88,191 @@ it("keeps Compose databases inside the persistent volume", () => {
   expect(() => readConfig({ ...env, DATA_DIR: volume + "-temp" })).toThrow(
     /volume/,
   );
+});
+
+it("creates rooms via POST and checks TTL without extending it or creating from GET", async () => {
+  let now = 1_000;
+  const clock = { ...systemClock, now: () => now };
+  const directory = mkdtempSync(join(tmpdir(), "tietie-rest-"));
+  const db = openStore(directory);
+  const store = new SqliteRoomStore(db, clock);
+  let logs = "";
+  const logger = pino(
+    {},
+    {
+      write: (chunk) => {
+        logs += chunk;
+      },
+    },
+  );
+  const app = createApp(
+    readConfig({ NODE_ENV: "test", ROOM_IDLE_TTL_SECONDS: "2" }),
+    db,
+    logger,
+    clock,
+  );
+  const manager = app.getDecorator<RoomManager>("roomManager");
+  try {
+    const bodyMarker = "request-body-marker";
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/rooms",
+      payload: { fixture: bodyMarker },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    const body = response.json<{
+      roomId: string;
+      title: string;
+      createdAt: number;
+    }>();
+    const { roomId } = body;
+    expect(roomId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(body).toEqual({ roomId, title: UNTITLED_BOARD, createdAt: 1000 });
+    expect(manager.activeRooms).toBe(0);
+
+    const first = await app.inject(`/api/rooms/${roomId}`);
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({
+      roomId,
+      title: UNTITLED_BOARD,
+      createdAt: 1000,
+      activeConnections: 0,
+      storageBytes: store.getRoomMetadata(roomId)?.storageBytes,
+      isStorageFull: false,
+    });
+    now = 2_900;
+    expect((await app.inject(`/api/rooms/${roomId}`)).statusCode).toBe(200);
+    expect(store.getRoomMetadata(roomId)?.lastActiveAt).toBe(1000);
+    now = 3_100;
+    const expired = await app.inject(`/api/rooms/${roomId}`);
+    expect(expired.statusCode).toBe(404);
+    expect(expired.json()).toEqual({ code: "ROOM_NOT_FOUND" });
+    expect(manager.connect(roomId, {})).toEqual({
+      ok: false,
+      code: "ROOM_NOT_FOUND",
+    });
+
+    const live = manager.createRoom();
+    const connection = {};
+    const joined = manager.connect(live.id, connection);
+    if (!joined.ok) throw new Error("Expected live room");
+    now = 7_100;
+    const liveResponse = await app.inject(`/api/rooms/${live.id}`);
+    expect(liveResponse.statusCode).toBe(200);
+    expect(liveResponse.json()).toMatchObject({
+      roomId: live.id,
+      activeConnections: 1,
+    });
+    expect(store.getRoomMetadata(live.id)).toMatchObject({
+      lastActiveAt: 3100,
+      hasConnected: true,
+    });
+    expect((await app.inject("/readyz")).json()).toEqual({
+      status: "ready",
+      activeRooms: 1,
+    });
+
+    const unknownId = "UnknownRoomIdentifier01";
+    const refererMarker = "referer-marker";
+    for (const id of ["nonexistent-id", unknownId, "a".repeat(128)]) {
+      const missing = await app.inject({
+        url: `/api/rooms/${id}`,
+        headers: { referer: `https://board.example/${refererMarker}` },
+      });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toEqual({ code: "ROOM_NOT_FOUND" });
+    }
+    expect(db.prepare("SELECT count(*) FROM rooms").pluck().get()).toBe(2);
+    expect(logs).toMatch(/"roomHash":"[0-9a-f]{10}"/);
+    for (const value of [
+      roomId,
+      live.id,
+      unknownId,
+      refererMarker,
+      bodyMarker,
+      "/api/rooms/",
+    ]) {
+      expect(logs).not.toContain(value);
+    }
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("flushes dirty rooms before shutdown and restores persisted content", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "tietie-stop-"));
+  const db = openStore(directory);
+  const config = readConfig({
+    FLUSH_DEBOUNCE_MS: "20000",
+    FLUSH_MAX_WAIT_MS: "20000",
+  });
+  const app = createApp(config, db, pino({ enabled: false }));
+  const manager = app.getDecorator<RoomManager>("roomManager");
+  try {
+    const ids = [manager.createRoom().id, manager.createRoom().id];
+    for (const id of ids) {
+      const connection = manager.connect(id, {});
+      if (!connection.ok) throw new Error("Expected live room");
+      const source = new Y.Doc();
+      try {
+        Y.applyUpdate(source, Y.encodeStateAsUpdate(connection.room.doc));
+        const state = Y.encodeStateVector(source);
+        getRoomRoots(source).elements.set(
+          "note",
+          new Y.Map([["type", "sticky"]]),
+        );
+        expect(
+          manager.applyUpdate(
+            connection.room,
+            Y.encodeStateAsUpdate(source, state),
+          ),
+        ).toBeUndefined();
+      } finally {
+        source.destroy();
+      }
+    }
+    expect(db.prepare("SELECT count(*) FROM room_updates").pluck().get()).toBe(
+      0,
+    );
+    manager.beginShutdown();
+    expect((await app.inject("/readyz")).statusCode).toBe(503);
+    expect(
+      (await app.inject({ method: "POST", url: "/api/rooms" })).statusCode,
+    ).toBe(503);
+    expect(db.prepare("SELECT count(*) FROM rooms").pluck().get()).toBe(2);
+    const started = performance.now();
+    await shutdown(app);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(db.open).toBe(false);
+    expect(manager.activeRooms).toBe(0);
+    expect(manager.connect(ids[0] ?? "", {})).toEqual({
+      ok: false,
+      code: "SERVER_SHUTDOWN",
+    });
+
+    const reopened = openStore(directory);
+    try {
+      const store = new SqliteRoomStore(reopened);
+      for (const id of ids) {
+        const saved = store.readRoom(id);
+        if (!saved) throw new Error("Expected room on disk");
+        expect(saved.objectCount).toBe(1);
+        expect(saved.updates).toHaveLength(1);
+        expect(saved.storageBytes).toBe(
+          saved.snapshot.byteLength +
+            saved.updates.reduce((sum, update) => sum + update.byteLength, 0),
+        );
+        const doc = restoreRoomDoc(saved);
+        expect(getRoomRoots(doc).elements.has("note")).toBe(true);
+        doc.destroy();
+      }
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await app.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

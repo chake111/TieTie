@@ -1,0 +1,78 @@
+:root {
+  --bg-canvas: #f9fafb;
+  --dot-color: #cbd5e1;
+  --accent: #5b5ce6;
+  --accent-hover: #4a4bd4;
+  --accent-ring: rgba(91, 92, 230, 0.2);
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(15, 23, 42, 0.08);
+  --text-primary: #0f172a;
+  --text-body: #1e293b;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --danger: #f43f5e;
+  --font-sans:
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+    system-ui, -apple-system, sans-serif;
+}
+
+.tone-card-yellow {
+  --card-fill: #fef08a;
+}
+.tone-card-pink {
+  --card-fill: #fbcfe8;
+}
+.tone-card-blue {
+  --card-fill: #bae6fd;
+}
+.tone-card-green {
+  --card-fill: #bbf7d0;
+}
+.tone-card-white {
+  --card-fill: #ffffff;
+}
+.tone-zone-slate {
+  --zone-fill: #f8fafc;
+  --zone-border: #cbd5e1;
+}
+.tone-zone-amber {
+  --zone-fill: #fffbeb;
+  --zone-border: #fde68a;
+}
+.tone-zone-green {
+  --zone-fill: #f0fdf4;
+  --zone-border: #bbf7d0;
+}
+.tone-zone-blue {
+  --zone-fill: #eff6ff;
+  --zone-border: #bfdbfe;
+}
+.tone-zone-rose {
+  --zone-fill: #fff1f2;
+  --zone-border: #fecdd3;
+}
+.tone-arrow-ink {
+  --card-fill: #1e293b;
+}
+.tone-arrow-indigo {
+  --card-fill: #5b5ce6;
+}
+.tone-arrow-orange {
+  --card-fill: #f97316;
+}
+.tone-arrow-emerald {
+  --card-fill: #10b981;
+}
+.fs-sm {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.fs-md {
+  font-size: 16px;
+  line-height: 1.5;
+}
+.fs-lg {
+  font-size: 19px;
+  line-height: 1.45;
+  font-weight: 500;
+}

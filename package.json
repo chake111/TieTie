@@ -17,7 +17,8 @@
     "security:deps": "pnpm audit --audit-level=moderate",
     "check:code": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm security:secrets && pnpm security:deps",
     "check": "pnpm check:code && pnpm smoke",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -27,6 +28,9 @@
     "prettier": "3.10.2",
     "typescript": "~5.9.3",
     "typescript-eslint": "8.75.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "@playwright/test": "1.65.2",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "jsdom": "29.1.1"
   }
 }

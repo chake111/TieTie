@@ -1,0 +1,521 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useStore } from "zustand";
+import type * as Y from "yjs";
+import {
+  getRoomRoots,
+  MAX_OBJECTS_SOFT_CAP,
+  normalizeRoom,
+  normalizeTitle,
+  selectVisibleArrows,
+  UNTITLED_BOARD,
+  type ArrowStyle,
+  type NormalizedRoom,
+  type ReactionEmoji,
+  type FontSize,
+  type ShapeColor,
+  type StrokeColor,
+  type ZoneColor,
+} from "@tietie/shared";
+import { CanvasStage } from "../canvas/CanvasStage";
+import {
+  changeArrowAppearance,
+  changeElementFontSize,
+  changeObjectColor,
+  deleteSelection,
+} from "../canvas/actions";
+import { BottomToolbar } from "../components/BottomToolbar";
+import {
+  STROKE_SWATCHES,
+  QuickActionBar,
+  SHAPE_SWATCHES,
+  STICKY_SWATCHES,
+  ZONE_SWATCHES,
+} from "../components/QuickActionBar";
+import { StatusBanner } from "../components/StatusBanner";
+import { ReactionButtons } from "../components/ReactionButtons";
+import { Toast } from "../components/Toast";
+import { TopBar } from "../components/TopBar";
+import {
+  identityStore,
+  rememberRoom,
+  renameIdentity,
+  updateRecentTitle,
+} from "../store/identity-store";
+import { createRoomUiStore, selectObjects } from "../store/ui-store";
+import { RoomAwareness, type OnlineMember } from "../sync/awareness";
+import { duplicateObjects } from "../sync/duplicate";
+import {
+  ReactionsIndex,
+  toggleReaction,
+  type ReactionBurst,
+  type ReactionDirectory,
+} from "../sync/reactions-index";
+import { SyncClient } from "../sync/sync-client";
+import { UndoController } from "../sync/undo-controller";
+import { NotFoundPage } from "./NotFoundPage";
+import { roomExpiryText } from "./room-links";
+
+interface Room {
+  doc: Y.Doc;
+  undo: UndoController;
+  view: NormalizedRoom;
+}
+const MAX_REACTION_BURSTS = 48;
+
+function roomSocketUrl(id: string): string {
+  const url = new URL(`/ws/${id}`, window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.toString();
+}
+
+export function RoomPage({
+  roomId,
+  navigate,
+}: {
+  roomId: string;
+  navigate(path: string): void;
+}) {
+  const [ui] = useState(createRoomUiStore);
+  const [room, setRoom] = useState<Room>();
+  const [error, setError] = useState<"missing" | "unavailable">();
+  const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
+  const [expiry, setExpiry] = useState<string>();
+  const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
+  const [showInviteLink, setShowInviteLink] = useState(false);
+  const [presence, setPresence] = useState<RoomAwareness>();
+  const [members, setMembers] = useState<readonly OnlineMember[]>([]);
+  const [reactions, setReactions] = useState<ReactionDirectory>(
+    () => new Map(),
+  );
+  const [bursts, setBursts] = useState<readonly ReactionBurst[]>([]);
+  const clientRef = useRef<SyncClient | null>(null);
+  const identity = useStore(identityStore, (state) => state.identity);
+  const status = useStore(ui, (state) => state.status);
+  const selected = useStore(ui, (state) => state.selected);
+  const editing = useStore(ui, (state) => state.editing);
+  const toast = useStore(ui, (state) => state.toast);
+  const loadedTitle = status?.hasLoadedSnapshot ? room?.view.title : undefined;
+  useEffect(() => {
+    if (loadedTitle !== undefined) updateRecentTitle(roomId, loadedTitle);
+  }, [loadedTitle, roomId]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    let release = () => {};
+    let client: SyncClient | undefined;
+    let awareness: RoomAwareness | undefined;
+    let unsubscribeIdentity: (() => void) | undefined;
+    let unsubscribeSelection: (() => void) | undefined;
+    let nextBurstId = 0;
+
+    function bind(doc: Y.Doc): void {
+      release();
+      const roots = getRoomRoots(doc);
+      const undo = new UndoController(doc);
+      const index = new ReactionsIndex(doc, (snapshot, added) => {
+        if (abort.signal.aborted) return;
+        setReactions(snapshot);
+        if (client?.status.hasLoadedSnapshot && added.length) {
+          const current = added
+            .slice(-MAX_REACTION_BURSTS)
+            .map(({ elementId, emoji }) => ({
+              id: ++nextBurstId,
+              elementId,
+              emoji,
+            }));
+          setBursts((previous) =>
+            [...previous, ...current].slice(-MAX_REACTION_BURSTS),
+          );
+        }
+      });
+      setReactions(index.snapshot);
+      setBursts([]);
+      function updateView(): void {
+        if (abort.signal.aborted) return;
+        const view = normalizeRoom(roots);
+        const selected = ui.getState().selected;
+        if (selected?.kind === "objects") {
+          const remaining = [...selected.ids].filter(
+            (id) =>
+              view.elements.has(id) ||
+              view.strokes.has(id) ||
+              view.comments.has(id),
+          );
+          if (remaining.length !== selected.ids.size) {
+            ui.setState({ selected: selectObjects(remaining) });
+          }
+        }
+        setBursts((current) => {
+          const remaining = current.filter(({ elementId }) =>
+            view.elements.has(elementId),
+          );
+          return remaining.length === current.length ? current : remaining;
+        });
+        setRoom({ doc, undo, view });
+      }
+      doc.on("afterTransaction", updateView);
+      release = () => {
+        doc.off("afterTransaction", updateView);
+        index.destroy();
+        undo.destroy();
+      };
+      updateView();
+    }
+
+    async function start(): Promise<void> {
+      try {
+        const request = { signal: abort.signal };
+        const [metadata, config] = await Promise.all([
+          fetch(`/api/rooms/${roomId}`, request),
+          fetch("/api/config", request),
+        ]);
+        if (abort.signal.aborted) return;
+        if (metadata.status === 404) {
+          setError("missing");
+          return;
+        }
+        if (!metadata.ok || !config.ok) throw new Error("Room unavailable");
+        const info: { title?: unknown } = await metadata.json();
+        const instance: { maxObjectsSoftCap?: unknown } = await config.json();
+        if (abort.signal.aborted) return;
+        const title = normalizeTitle(info.title);
+        setInitialTitle(title);
+        setExpiry(roomExpiryText(instance));
+        rememberRoom(roomId, title);
+        if (
+          typeof instance.maxObjectsSoftCap === "number" &&
+          Number.isSafeInteger(instance.maxObjectsSoftCap) &&
+          instance.maxObjectsSoftCap > 0
+        ) {
+          setObjectLimit(instance.maxObjectsSoftCap);
+        }
+
+        awareness = new RoomAwareness(
+          identityStore.getState().identity,
+          (payload) => client?.sendAwareness(payload),
+          (next) => {
+            if (!abort.signal.aborted) setMembers(next);
+          },
+        );
+        setPresence(awareness);
+        unsubscribeIdentity = identityStore.subscribe((next, before) => {
+          if (next.identity !== before.identity)
+            awareness?.setIdentity(next.identity);
+        });
+        unsubscribeSelection = ui.subscribe((next, before) => {
+          if (next.selected !== before.selected) {
+            const selected = next.selected;
+            awareness?.setSelection(
+              selected?.kind === "objects"
+                ? [...selected.ids]
+                : selected
+                  ? [selected.id]
+                  : [],
+            );
+          }
+        });
+        client = new SyncClient({
+          url: roomSocketUrl(roomId),
+          onAwareness: (payload) => awareness?.receive(payload),
+          onStatus(next) {
+            if (abort.signal.aborted) return;
+            awareness?.setConnected(next.state === "CONNECTED");
+            ui.setState({
+              status: next,
+              ...(next.state === "REJECTED" || next.isStorageFull
+                ? { editing: undefined }
+                : {}),
+            });
+            if (next.issue === "ROOM_NOT_FOUND" && !next.hasLoadedSnapshot)
+              setError("missing");
+          },
+          onRecovery(reason, doc) {
+            if (abort.signal.aborted) return;
+            ui.setState({
+              editing: undefined,
+              selected: undefined,
+              arrowStart: undefined,
+              tool: "select",
+              toast:
+                reason === "STORAGE_CAPACITY_EXCEEDED"
+                  ? "服务存储已满。这批改动未保存，正在重新同步。"
+                  : "这批改动未保存，正在重新同步。",
+            });
+            bind(doc);
+          },
+        });
+        clientRef.current = client;
+        bind(client.doc);
+        client.start();
+      } catch {
+        if (!abort.signal.aborted) setError("unavailable");
+      }
+    }
+    void start();
+
+    return () => {
+      abort.abort();
+      unsubscribeIdentity?.();
+      unsubscribeSelection?.();
+      awareness?.destroy();
+      release();
+      client?.destroy();
+      if (clientRef.current === client) clientRef.current = null;
+    };
+  }, [roomId, ui]);
+
+  const clearToast = useCallback(() => ui.setState({ toast: undefined }), [ui]);
+
+  const editable = Boolean(
+    status?.hasLoadedSnapshot &&
+    !status.isStorageFull &&
+    status.state !== "REJECTED",
+  );
+  const deletable = Boolean(
+    status?.hasLoadedSnapshot && status.state !== "REJECTED",
+  );
+  const canSelectText =
+    status?.issue === "ROOM_NOT_FOUND" && status.hasLoadedSnapshot;
+  const reactTo = useCallback(
+    (id: string, emoji: ReactionEmoji) => {
+      if (editable && clientRef.current) {
+        toggleReaction(clientRef.current.doc, id, identity.clientId, emoji);
+      }
+    },
+    [editable, identity.clientId],
+  );
+  const finishBurst = useCallback((id: number) => {
+    setBursts((previous) => previous.filter((burst) => burst.id !== id));
+  }, []);
+  const duplicate = useCallback(
+    (ids: ReadonlySet<string>) => {
+      if (!room || !editable) return;
+      const copies = duplicateObjects(
+        room.doc,
+        room.undo,
+        ids,
+        identity,
+        objectLimit,
+      );
+      if (!copies)
+        ui.setState({ toast: `整批复制会超过 ${objectLimit} 个对象的上限` });
+      else if (copies.length) ui.setState({ selected: selectObjects(copies) });
+    },
+    [editable, identity, objectLimit, room, ui],
+  );
+  if (error)
+    return (
+      <NotFoundPage
+        roomId={roomId}
+        unavailable={error === "unavailable"}
+        navigate={navigate}
+      />
+    );
+
+  const elementId =
+    selected?.kind === "objects" && selected.ids.size === 1
+      ? selected.ids.values().next().value
+      : undefined;
+  const element =
+    elementId === undefined ? undefined : room?.view.elements.get(elementId);
+  const zone =
+    selected?.kind === "zone" ? room?.view.zones.get(selected.id) : undefined;
+  const selectedArrow =
+    selected?.kind === "arrow" ? room?.view.arrows.get(selected.id) : undefined;
+  const arrow =
+    selectedArrow && room
+      ? selectVisibleArrows(room.view.arrows.values()).find(
+          ({ fromId, toId }) =>
+            fromId === selectedArrow.fromId && toId === selectedArrow.toId,
+        )
+      : undefined;
+  const title = status?.hasLoadedSnapshot
+    ? (room?.view.title ?? initialTitle)
+    : initialTitle;
+
+  async function copyInvite(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      ui.setState({ toast: "邀请链接已复制" });
+    } catch {
+      setShowInviteLink(true);
+    }
+  }
+
+  function updateColor(color: ShapeColor): void {
+    if (room && element && editable)
+      changeObjectColor(room.doc, room.undo, "elements", element.id, color);
+  }
+
+  function updateFontSize(size: FontSize): void {
+    if (room && element && editable)
+      changeElementFontSize(room.doc, room.undo, element.id, size);
+  }
+
+  function updateZoneColor(color: ZoneColor): void {
+    if (room && zone && editable)
+      changeObjectColor(room.doc, room.undo, "zones", zone.id, color);
+  }
+
+  function updateArrow(
+    change: { color: StrokeColor } | { style: ArrowStyle },
+  ): void {
+    if (room && arrow && editable)
+      changeArrowAppearance(room.doc, room.undo, arrow.id, change);
+  }
+
+  function removeSelection(): void {
+    if (!room || !selected || !deletable) return;
+    deleteSelection(room.doc, room.undo, selected);
+    ui.setState({ selected: undefined, arrowStart: undefined });
+  }
+
+  return (
+    <div className="room-page">
+      <TopBar
+        title={title}
+        expiry={expiry}
+        identity={identity}
+        members={members}
+        onNickname={renameIdentity}
+        status={status}
+        undo={room?.undo}
+        canEdit={editable}
+        editing={editable && editing?.root === "meta"}
+        onEdit={() => ui.setState({ editing: { root: "meta" } })}
+        onExit={() => ui.setState({ editing: undefined })}
+        onLimit={() => ui.setState({ toast: "白板标题最多 100 个字符" })}
+        onInvite={() => {
+          void copyInvite();
+        }}
+      />
+      {room && status?.hasLoadedSnapshot ? (
+        <CanvasStage
+          doc={room.doc}
+          view={room.view}
+          undo={room.undo}
+          ui={ui}
+          identity={identity}
+          presence={presence}
+          members={members}
+          objectLimit={objectLimit}
+          canEdit={editable}
+          canDelete={deletable}
+          canSelectText={canSelectText}
+          selectedArrowId={arrow?.id}
+          onDuplicate={duplicate}
+          reactions={reactions}
+          bursts={bursts}
+          onReact={reactTo}
+          onBurstEnd={finishBurst}
+        />
+      ) : (
+        <main className="canvas-loading" aria-busy="true">
+          正在连接白板…
+        </main>
+      )}
+      <StatusBanner
+        status={status}
+        onRetry={() => clientRef.current?.retry()}
+        onRecheckStorage={() => clientRef.current?.recheckStorage()}
+        navigate={navigate}
+      />
+      {room && status?.hasLoadedSnapshot && (
+        <BottomToolbar
+          ui={ui}
+          canEdit={editable}
+          canUndo={room.undo.undoCount > 0}
+          canRedo={room.undo.redoCount > 0}
+          onUndo={() => room.undo.undo()}
+          onRedo={() => room.undo.redo()}
+        />
+      )}
+      {element && !editing && (
+        <QuickActionBar
+          label={element.type === "sticky" ? "便签操作" : "图形操作"}
+          swatches={
+            element.type === "sticky" ? STICKY_SWATCHES : SHAPE_SWATCHES
+          }
+          color={element.color}
+          font={{ size: element.fontSize, onChange: updateFontSize }}
+          onColor={updateColor}
+          onDelete={removeSelection}
+          onDuplicate={() => duplicate(new Set([element.id]))}
+          canEdit={editable}
+          canDelete={deletable}
+        >
+          <ReactionButtons
+            votes={reactions.get(element.id)}
+            clientId={identity.clientId}
+            canEdit={editable}
+            onReact={(emoji) => reactTo(element.id, emoji)}
+          />
+        </QuickActionBar>
+      )}
+      {zone && !editing && (
+        <QuickActionBar
+          label="分区操作"
+          swatches={ZONE_SWATCHES}
+          color={zone.color}
+          onColor={updateZoneColor}
+          onDelete={removeSelection}
+          canEdit={editable}
+          canDelete={deletable}
+        />
+      )}
+      {arrow && !editing && (
+        <QuickActionBar
+          label="连线操作"
+          swatches={STROKE_SWATCHES}
+          color={arrow.color}
+          onColor={(color) => updateArrow({ color })}
+          onDelete={removeSelection}
+          canEdit={editable}
+          canDelete={deletable}
+        >
+          {(["solid", "dashed"] as const).map((style) => (
+            <button
+              key={style}
+              type="button"
+              className="quiet-button arrow-style"
+              disabled={!editable}
+              aria-pressed={style === arrow.style}
+              onClick={() => updateArrow({ style })}
+            >
+              {style === "solid" ? "实线" : "虚线"}
+            </button>
+          ))}
+          <button
+            className="quiet-button"
+            type="button"
+            disabled={!editable}
+            onClick={() =>
+              ui.setState({ editing: { root: "arrows", id: arrow.id } })
+            }
+          >
+            编辑标签
+          </button>
+        </QuickActionBar>
+      )}
+      {showInviteLink && (
+        <aside className="invite-link">
+          <label htmlFor="invite-url">邀请链接</label>
+          <input
+            id="invite-url"
+            readOnly
+            value={window.location.href}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <button
+            className="quiet-button"
+            type="button"
+            onClick={() => setShowInviteLink(false)}
+          >
+            关闭
+          </button>
+        </aside>
+      )}
+      <Toast message={toast} clear={clearToast} />
+    </div>
+  );
+}

@@ -1,52 +1,84 @@
-import { randomBytes, createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
-import Fastify, { LogController } from "fastify";
-import fastifyStatic from "@fastify/static";
-import pino, { type Logger } from "pino";
+import Fastify, { LogController, type FastifyBaseLogger } from "fastify";
+import pino from "pino";
 import type Database from "better-sqlite3";
+import { systemClock, type Clock } from "./clock.js";
 import type { readConfig } from "./config.js";
+import { registerRoutes } from "./http/routes.js";
+import { hashRoomFromRequestPath, hashRoomIdForLog } from "./logger.js";
+import { RoomManager } from "./rooms/room-manager.js";
+import { TtlSweeper } from "./rooms/ttl-sweeper.js";
+import { buildSecurityHeaders } from "./security/headers.js";
+import { createIpKey } from "./security/ip-key.js";
+import { RateLimits } from "./security/rate-limiter.js";
+import { SqliteRoomStore } from "./storage/sqlite-store.js";
+import { WsGateway } from "./ws/ws-gateway.js";
 
 export function createApp(
   config: ReturnType<typeof readConfig>,
   db: Database.Database,
-  logger: Logger = pino(),
+  logger: FastifyBaseLogger = pino(),
+  clock: Clock = systemClock,
 ) {
-  const salt = randomBytes(32);
   const app = Fastify({
     loggerInstance: logger,
     logController: new LogController({ disableRequestLogging: true }),
   });
-  const csp = `default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${config.wsOrigin}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
-  let stopping = false;
+  const store = new SqliteRoomStore(db, clock);
+  const rooms = new RoomManager(
+    store,
+    config,
+    clock,
+    (roomId) => {
+      app.log.error({
+        event: "room_storage_failed",
+        roomHash: hashRoomIdForLog(roomId),
+        code: "SQLITE_WRITE_FAILED",
+      });
+    },
+    () => gateway.publishSiteStorage(),
+  );
+  const ipKey = createIpKey(config.trustedProxyCidrs);
+  const limits = new RateLimits(config, clock);
+  const gateway = new WsGateway(
+    app.server,
+    rooms,
+    config,
+    clock,
+    app.log,
+    ipKey,
+    limits,
+  );
+  app.decorate("roomManager", rooms);
+  const sweeper = new TtlSweeper(rooms, config, clock, (removed) => {
+    if (removed === undefined)
+      app.log.warn({ event: "ttl_sweep_failed", code: "SQLITE_WRITE_FAILED" });
+    else app.log.info({ event: "ttl_rooms_removed", code: "OK", removed });
+  });
+  app.addHook("onReady", async () => sweeper.start());
   app.addHook("preClose", async () => {
-    stopping = true;
+    sweeper.stop();
+    rooms.beginShutdown();
+    await gateway.close();
   });
   app.addHook("onClose", async () => {
-    if (db.open) db.close();
+    rooms.close();
+    if (!db.open) return;
+    try {
+      store.checkpoint();
+    } finally {
+      db.close();
+    }
   });
+
+  const headers = buildSecurityHeaders(config.wsOrigin);
   app.addHook("onRequest", async (_request, reply) => {
-    reply
-      .header("Referrer-Policy", "no-referrer")
-      .header("X-Content-Type-Options", "nosniff")
-      .header("Content-Security-Policy", csp)
-      .header("Cache-Control", "no-store");
+    reply.headers(headers);
   });
   app.addHook("onResponse", async (request, reply) => {
-    const match =
-      /^\/(?:r|ws|api\/rooms)\/([A-Za-z0-9_-]{16,64})(?:[/?]|$)/.exec(
-        request.url,
-      );
-    const roomHash = match?.[1]
-      ? createHash("sha256")
-          .update(match[1])
-          .update(salt)
-          .digest("hex")
-          .slice(0, 10)
-      : null;
     request.log.info({
       event: "http_response",
-      roomHash,
+      roomHash: hashRoomFromRequestPath(request.url),
       connId: request.id,
       durationMs: reply.elapsedTime,
       code: reply.statusCode,
@@ -77,34 +109,13 @@ export function createApp(
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ code: "NOT_FOUND" }),
   );
-  app.get("/healthz", async () => ({ status: "ok" }));
-  app.get("/readyz", async (_request, reply) => {
-    try {
-      if (!stopping && db.prepare("SELECT count(*) FROM sqlite_schema").get()) {
-        return { status: "ready", activeRooms: 0 };
-      }
-    } catch {
-      app.log.warn({ event: "readiness_failed", code: "SQLITE_UNAVAILABLE" });
-    }
-    return reply.code(503).send({ status: "unavailable" });
-  });
-  app.get("/api/config", async () => config.instance);
-  const webRoot = fileURLToPath(new URL("../../web/dist/", import.meta.url));
-  app.register(fastifyStatic, {
-    root: webRoot,
-    prefix: "/assets/",
-    serve: false,
-  });
-  app.get("/assets/*", (req, reply) =>
-    reply.sendFile((req.params as { "*": string })["*"], `${webRoot}/assets`),
-  );
-  for (const url of ["/", "/r/:roomId"])
-    app.get(url, (_req, reply) => reply.sendFile("index.html"));
+  registerRoutes(app, db, rooms, config.instance, ipKey, limits);
   return app;
 }
 
 export async function shutdown(app: ReturnType<typeof createApp>) {
   const start = performance.now();
+  app.getDecorator<RoomManager>("roomManager").beginShutdown();
   await app.close();
   app.log.info({
     event: "shutdown",
