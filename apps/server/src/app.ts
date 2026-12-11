@@ -62,12 +62,13 @@ export function createApp(
     await gateway.close();
   });
   app.addHook("onClose", async () => {
-    rooms.close();
-    if (!db.open) return;
     try {
-      store.checkpoint();
+      // A held lock should not keep shutdown waiting on successive rooms.
+      if (db.open) db.pragma("busy_timeout = 0");
+      rooms.close();
+      if (db.open) store.checkpoint();
     } finally {
-      db.close();
+      if (db.open) db.close();
     }
   });
 

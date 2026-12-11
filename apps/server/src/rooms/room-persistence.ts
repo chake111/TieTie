@@ -32,6 +32,7 @@ export class RoomPersistence {
   #updateCount: number;
   #lastActiveAt: number;
   #closed = false;
+  #flushFailed = false;
 
   constructor(
     store: SqliteRoomStore,
@@ -59,6 +60,10 @@ export class RoomPersistence {
 
   get pendingBytes(): number {
     return this.#pendingBytes;
+  }
+
+  get flushFailed(): boolean {
+    return this.#flushFailed;
   }
 
   enqueue(update: Uint8Array): void {
@@ -166,6 +171,7 @@ export class RoomPersistence {
   }
 
   #finishBatch(): void {
+    this.#flushFailed = false;
     this.#cancelTimers();
     this.#pending.length = 0;
     this.#pendingBytes = 0;
@@ -175,6 +181,7 @@ export class RoomPersistence {
     try {
       this.flush();
     } catch {
+      this.#flushFailed = true;
       this.#cancelTimers();
       const { clock, flushDebounceMs, flushMaxWaitMs, onFlushError } =
         this.#options;

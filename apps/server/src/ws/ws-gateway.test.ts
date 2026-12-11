@@ -881,6 +881,71 @@ function manualClock() {
   };
 }
 
+it("withholds further ACKs after a timed write failure and accepts a retry after recovery", async () => {
+  const { clock, advance } = manualClock();
+  const { connect, db, roomId, store, logs } = await fixture(clock);
+  const id = await roomId();
+  const saved = store.readRoom(id);
+  if (!saved) throw new Error("Expected a room");
+  const first = restoreRoomDoc(saved);
+  const second = new Y.Doc();
+  const send = (peer: Peer, update: Uint8Array, seq: number) =>
+    sendSync(
+      peer,
+      encoding.encode((encoder) => sync.writeUpdate(encoder, update)),
+      seq,
+    );
+  const ack = (ackedSeq: number) =>
+    expect.objectContaining({ type: FrameType.SYNC_ACK, ackedSeq });
+  try {
+    const writer = connect(id);
+    const observer = connect(id);
+    await Promise.all([ready(writer), ready(observer)]);
+    const vector = Y.encodeStateVector(first);
+    getRoomRoots(first).elements.set("first", new Y.Map([["type", "sticky"]]));
+    send(writer, Y.encodeStateAsUpdate(first, vector), 1);
+    await vi.waitFor(() => expect(writer.frames).toContainEqual(ack(1)));
+    await vi.waitFor(() =>
+      expect(readSyncFrames(observer.frames)).toHaveLength(2),
+    );
+    db.exec(
+      "CREATE TEMP TRIGGER reject_update BEFORE INSERT ON room_updates BEGIN SELECT RAISE(ABORT, 'test flush failure'); END",
+    );
+    advance(500);
+    expect(logs()).toContain('"event":"room_storage_failed"');
+    expect(store.readRoom(id)?.updates).toHaveLength(0);
+
+    Y.applyUpdate(second, Y.encodeStateAsUpdate(first));
+    const basis = Y.encodeStateVector(second);
+    getRoomRoots(second).elements.set(
+      "second",
+      new Y.Map([["type", "sticky"]]),
+    );
+    const update = Y.encodeStateAsUpdate(second, basis);
+    send(writer, update, 2);
+    await vi.waitFor(() => {
+      expect(writer.frames).not.toContainEqual(ack(2));
+      expect(writer.socket.readyState).toBe(WebSocket.CLOSED);
+    });
+    expect((await writer.closed)?.code).toBe(4503);
+    expect(readSyncFrames(observer.frames)).toHaveLength(2);
+
+    db.exec("DROP TRIGGER reject_update");
+    advance(500);
+    expect(store.readRoom(id)?.objectCount).toBe(1);
+    const retry = connect(id);
+    await ready(retry);
+    send(retry, update, 1);
+    await vi.waitFor(() => expect(retry.frames).toContainEqual(ack(1)));
+    advance(500);
+    expect(store.readRoom(id)?.objectCount).toBe(2);
+  } finally {
+    db.exec("DROP TRIGGER IF EXISTS reject_update");
+    first.destroy();
+    second.destroy();
+  }
+});
+
 it("drops unfinished transfers at 10 seconds and silent peers at 12 seconds", async () => {
   const { clock, advance, hasDeadline } = manualClock();
   const { connect, roomId, store } = await fixture(clock);

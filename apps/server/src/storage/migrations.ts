@@ -5,7 +5,7 @@ export function migrateDatabase(db: Database.Database): void {
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = FULL");
   db.pragma("foreign_keys = ON");
-  db.pragma("busy_timeout = 5000");
+  db.pragma("busy_timeout = 1000");
   db.pragma("temp_store = MEMORY");
   db.pragma("wal_autocheckpoint = 1000");
 

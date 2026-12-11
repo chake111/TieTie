@@ -27,7 +27,7 @@ it("initializes SQLite pragmas and migrates an existing non-incremental database
     ["journal_mode", "wal"],
     ["synchronous", 2],
     ["foreign_keys", 1],
-    ["busy_timeout", 5000],
+    ["busy_timeout", 1000],
     ["temp_store", 2],
     ["wal_autocheckpoint", 1000],
   ] as const) {

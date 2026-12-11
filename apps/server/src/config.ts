@@ -9,6 +9,7 @@ import {
 const MEBIBYTE = 1024 * 1024;
 const MAX_ROOM_BYTES = 4 * MEBIBYTE;
 const MAX_TIMER_MS = 2_147_483_647;
+const MAX_FLUSH_DELAY_MS = 1500;
 const MAX_DURATION = Number.MAX_SAFE_INTEGER;
 const DEFAULT_PROXY_CIDRS = "172.28.0.0/24,127.0.0.1/32,::1/128";
 
@@ -90,6 +91,8 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     throw new Error("Invalid NODE_ENV");
   }
 
+  const maxFlushDelayMs =
+    nodeEnv === "test" ? MAX_TIMER_MS : MAX_FLUSH_DELAY_MS;
   const dataDir = resolve(env.DATA_DIR || "/data");
   if (env.TIETIE_DATA_VOLUME) {
     const pathInVolume = relative(env.TIETIE_DATA_VOLUME, dataDir);
@@ -171,8 +174,8 @@ export function readConfig(env: NodeJS.ProcessEnv) {
       1,
       MAX_TIMER_MS,
     ),
-    flushDebounceMs: integer("FLUSH_DEBOUNCE_MS", 500, 1, MAX_TIMER_MS),
-    flushMaxWaitMs: integer("FLUSH_MAX_WAIT_MS", 1500, 1, MAX_TIMER_MS),
+    flushDebounceMs: integer("FLUSH_DEBOUNCE_MS", 500, 1, maxFlushDelayMs),
+    flushMaxWaitMs: integer("FLUSH_MAX_WAIT_MS", 1500, 1, maxFlushDelayMs),
     roomMemoryIdleMs: integer("ROOM_MEMORY_IDLE_MS", 60_000, 1, MAX_TIMER_MS),
     maxActiveRoomsInMemory: integer("MAX_ACTIVE_ROOMS_IN_MEMORY", 200),
     maxActiveRoomsBytes: mebibytes("MAX_ACTIVE_ROOMS_BYTES_MB", 16),

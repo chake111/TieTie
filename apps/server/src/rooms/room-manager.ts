@@ -224,6 +224,7 @@ export class RoomManager {
     const current = this.#rooms.get(room.id);
     if (current !== room || current.connections.size === 0)
       return ErrorCode.ROOM_NOT_FOUND;
+    if (current.persistence.flushFailed) return ErrorCode.SERVER_BUSY;
     if (
       !this.#fitMemory(
         current,
@@ -497,6 +498,7 @@ export class RoomManager {
     for (const room of this.#rooms.values()) {
       room.cancelIdle?.();
       room.cancelIdle = undefined;
+      room.persistence.pause();
     }
   }
 
@@ -509,6 +511,8 @@ export class RoomManager {
       } catch (error) {
         failures.push(error);
         this.#onStorageError(room.id);
+        room.persistence.discard();
+        this.#dispose(room);
       }
     }
     if (failures.length)
@@ -599,6 +603,10 @@ export class RoomManager {
   #retire(room: ManagedRoom): void {
     if (room.compactionPending) this.#compact(room);
     room.persistence.close();
+    this.#dispose(room);
+  }
+
+  #dispose(room: ManagedRoom): void {
     room.connections.clear();
     room.doc.destroy();
     this.#rooms.delete(room.id);
