@@ -1,6 +1,6 @@
 # 贴贴板（TieTie）阶段 3 任务拆解与里程碑规划（TASKS）
 
-- **文档状态**：阶段 3 草案（待人工审阅确认）
+- **文档状态**： proceeded
 - **规划依据**：[SPEC.md](./SPEC.md) · [ARCHITECTURE.md](./ARCHITECTURE.md) · [DESIGN_TOKENS.md](./DESIGN_TOKENS.md) · [ADR-001](./adr/ADR-001-crdt-and-sync-server.md) · [ADR-002](./adr/ADR-002-storage-and-room-lifecycle.md) · [ADR-003](./adr/ADR-003-frontend-and-renderer.md) · [ADR-004](./adr/ADR-004-proxy-ratelimit-and-security.md)
 - **基线起点**：阶段 2 工程基线提交 `a4c8f50`（Monorepo、严格 TS 5.9、Prettier/ESLint/Vitest、Docker Compose + Caddyfile、在线备份脚本、GitHub Actions CI、`AGENTS.md`）
 
