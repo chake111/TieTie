@@ -225,6 +225,62 @@ it("returns 4503 until an idle document can be evicted for a new connection", as
   expect(store.getRoomMetadata(originalId)?.hasConnected).toBe(true);
 });
 
+it("rejects a large write that cannot fit without blocking a smaller write in another room", async () => {
+  const { app, config, connect, roomId, store } = await fixture();
+  const first = await roomId();
+  const second = await roomId();
+  const writer = connect(first);
+  const sameRoom = connect(first);
+  const observer = connect(second);
+  await Promise.all([ready(writer), ready(sameRoom), ready(observer)]);
+  config.maxStorageBytes = store.diskBytes() + config.walReserveBytes + 1_024;
+
+  const sendText = (peer: Peer, text: string) => {
+    const doc = new Y.Doc();
+    try {
+      getRoomRoots(doc).elements.set(
+        "note",
+        new Y.Map<unknown>([
+          ["type", "sticky"],
+          ["text", new Y.Text(text)],
+        ]),
+      );
+      sendSync(
+        peer,
+        encoding.encode((encoder) =>
+          sync.writeUpdate(encoder, Y.encodeStateAsUpdate(doc)),
+        ),
+        1,
+      );
+    } finally {
+      doc.destroy();
+    }
+  };
+  const ack = expect.objectContaining({
+    type: FrameType.SYNC_ACK,
+    ackedSeq: 1,
+  });
+  const capacity = {
+    type: FrameType.CTRL,
+    message: { type: "STORAGE_CAPACITY_EXCEEDED" },
+  };
+  sendText(writer, "x".repeat(4096));
+  expect(await writer.closed).toEqual({
+    code: 4413,
+    reason: "STORAGE_CAPACITY_EXCEEDED",
+  });
+  expect(writer.frames).toContainEqual(capacity);
+  expect(writer.frames).not.toContainEqual(ack);
+
+  const rooms = app.getDecorator<RoomManager>("roomManager");
+  expect(rooms.describeRoom(second)?.isStorageFull).toBe(false);
+  sendText(observer, "small write");
+  await vi.waitFor(() => expect(observer.frames).toContainEqual(ack));
+  expect(observer.frames).not.toContainEqual(capacity);
+  expect(sameRoom.frames).not.toContainEqual(capacity);
+  expect(store.readRoom(first)?.objectCount).toBe(0);
+});
+
 it.each([
   "reserve exhausted",
   "transaction rolled back",
