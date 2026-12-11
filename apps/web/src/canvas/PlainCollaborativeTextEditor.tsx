@@ -235,15 +235,16 @@ export function PlainCollaborativeTextEditor({
       selection?: TextSelection,
     ): void {
       const previous = text.toString();
+      const selectedText = previous.slice(start, end);
       const outside =
         countCodePoints(previous.slice(0, start)) +
         countCodePoints(previous.slice(end));
       const clipped = truncateCodePoints(
         inserted,
-        Math.max(0, maxCodePoints - outside),
+        Math.max(countCodePoints(selectedText), maxCodePoints - outside),
       );
       const wasClipped = clipped !== inserted;
-      if (previous.slice(start, end) !== clipped) {
+      if (selectedText !== clipped) {
         writing = true;
         try {
           session.change((value) => {
