@@ -48,6 +48,22 @@ it("accepts a room budget up to four MiB, including the boundary", () => {
   );
 });
 
+it("bounds the write queue timing outside test mode", () => {
+  expect(
+    readConfig({ FLUSH_DEBOUNCE_MS: "1500", FLUSH_MAX_WAIT_MS: "1500" })
+      .flushMaxWaitMs,
+  ).toBe(1500);
+  expect(() => readConfig({ FLUSH_MAX_WAIT_MS: "1501" })).toThrow(
+    "FLUSH_MAX_WAIT_MS",
+  );
+  expect(() => readConfig({ FLUSH_DEBOUNCE_MS: "1501" })).toThrow(
+    "FLUSH_DEBOUNCE_MS",
+  );
+  expect(
+    readConfig({ NODE_ENV: "test", FLUSH_MAX_WAIT_MS: "20000" }).flushMaxWaitMs,
+  ).toBe(20000);
+});
+
 it("only parses the short TTL override in test mode", () => {
   expect(
     readConfig({ NODE_ENV: "test", ROOM_IDLE_TTL_SECONDS: "3" })

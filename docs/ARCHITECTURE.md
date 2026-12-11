@@ -274,7 +274,7 @@ interface TieTieYDocRoot {
 | `4409` | `ROOM_FULL` | 房间已达 40 连接硬上限 | 保留本地改动，提示房间已满，提供手动重试 |
 | `4413` | `ROOM_STORAGE_FULL` / `STORAGE_CAPACITY_EXCEEDED` | 写入导致单房超 4 MB 或全站磁盘超 2048 MB 被服务端拒绝 | 停止原脏文档重传、提示本批未同步改动未能保存、解除对应 `beforeunload` 拦截、**销毁脏本地 `Y.Doc` 并用全新随机 `clientID` 重连拉取服务端权威全量快照**，进入满额只读保护态（仅允许删除释放空间） |
 | `4429` | `IP_ROOM_CONN_LIMIT` / `IP_GLOBAL_CONN_LIMIT` | 单 IP 同房已达 8 连接上限，或单 IP 全站已达 32 连接上限 | 保留本地改动，提示关闭多余标签页，提供手动重试 |
-| `4503` | `SERVER_BUSY` | 加载或写入预留超出内存预算，或房间槽位耗尽 | 保留本地文档及未确认改动的离页保护，提示服务繁忙，提供手动重试 |
+| `4503` | `SERVER_BUSY` | 加载或写入预留超出内存预算、房间槽位耗尽，或该房间正在等待 SQLite 刷盘恢复 | 保留本地文档及未确认改动的离页保护，提示服务繁忙，提供手动重试 |
 
 ### 4.3 二进制帧信封、双向分片、写入确认（ACK）与 4 MB 满态协议
 
@@ -292,7 +292,7 @@ interface TieTieYDocRoot {
 - **触发时刻**：服务端在收到完整 `clientSeq ≥ 1` 的 SyncStep2/Update，且通过格式校验、全站/单房容量校验、成功执行 `Y.applyUpdate(room.doc, update)` 并压入房间 `pendingUpdates` 待落盘队列后，**立即**向发送连接下发 `0x05 SYNC_ACK`（不等待 500–1500 ms 的异步 SQLite 刷盘）。
 - **两层语义清晰分离**：
   1. `SYNC_ACK` 代表**服务端内存接收与同房广播确认**。连接处于 `CONNECTED`、本次连接已发出首个写批次、发送队列为空且 `lastAckedSeq >= lastSentSeq` 时，客户端解除未同步改动的 `beforeunload` 拦截。
-  2. 真正 SQLite WAL（`synchronous = FULL`）落盘在其后 `≤ 1.5 s`（`FLUSH_MAX_WAIT_MS`）内提交；AC-9 `SIGKILL` 测试以客户端收到 `SYNC_ACK` 的时刻作为「服务端确认时刻」，加上 `max-wait (1.5 s) + 事务写盘 (< 0.1 s)` 形成严格的 `RPO ≤ 3 s` 闭环。
+  2. 正常运行时，SQLite WAL 使用 `synchronous = FULL`。自入队起最多等待 1.5 秒后启动刷盘，SQLite 锁等待上限为 1 秒，剩余时间留给事务执行。AC-9 强杀测试以客户端收到 `SYNC_ACK` 的时刻核对 `RPO ≤ 3 s`。后台刷盘失败时，房间保留待写批次并重试，暂停后续写入确认，直到批次落盘。持续存储故障期间，故障前已发出的内存 ACK 可能超出常态恢复窗口。
 
 #### 双向分片、发送端超限与接收护栏
 - **发送端 FIFO 队列与超大离线更新边界**：
@@ -415,7 +415,7 @@ PRAGMA auto_vacuum = INCREMENTAL; -- 必须位于首次 CREATE TABLE 之前
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = FULL;
 PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
+PRAGMA busy_timeout = 1000;
 PRAGMA temp_store = MEMORY;
 PRAGMA wal_autocheckpoint = 1000;
 
@@ -449,7 +449,7 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | :--- | :--- | :--- |
 | **常规增量落盘** | 短防抖 500 ms，首次入队启动 1500 ms 硬计时器 | 同一事务追加增量、更新 storage_bytes、object_count 与受影响的标题摘要。停机刷盘沿用同一事务规则。持续写入的硬杀恢复目标为 RPO ≤ 3 s。 |
 | **兼容压缩** | 增量 `≥ 50` 行或 `≥ 256 KB`、全员离场、逼近 `3.9 MB`、内存卸载前 | 内存中的 `room.doc` 已启用 `{ gc: true }`，直接调用 `Y.encodeStateAsUpdate(room.doc)` 生成紧凑快照（冷加载历史回放后亦同）；单事务更新 `rooms.snapshot` + `title` + `storage_bytes` + `object_count` 并清空 `room_updates`；保留 `DeleteSet`/`StateVector` 兼容离线合并 |
-| **优雅停机** | 捕获 `SIGTERM`/`SIGINT`，Compose 配置 `stop_grace_period: 15s` | 停接新连接 → 广播 WS `1001` → 取消定时器同步刷清全部脏队列 → `PRAGMA wal_checkpoint(TRUNCATE)` → 关闭库退出，全过程目标 `≤ 5 s`（0 丢失） |
+| **优雅停机** | 捕获 `SIGTERM`/`SIGINT`，Compose 配置 `stop_grace_period: 15s` | 停接新连接 → 广播 WS `1001` → 取消定时器并同步刷清脏队列 → 立即尝试 `PRAGMA wal_checkpoint(TRUNCATE)` → 关闭库退出，正常停机目标 `≤ 5 s`（0 丢失）。停机时等待锁的时间设为 0，读事务阻止 checkpoint 时保留已提交的 WAL，刷盘失败时记录错误并退出失败 |
 | **内存预算** | 200 房，驻留与临时文档合计初始预算 16 MiB 编码字节 | 加载前按持久化快照与增量大小预留空间，在线写入前按预计增长和临时校验副本预留。加载或增长后须留足最大驻留房的一份校验副本空间；全进程串行分配校验副本。先淘汰闲置房；预算仍不足时返回 4503，客户端保留未确认改动。 在 2 GiB 容器以碎片文档验证峰值 RSS 与堆余量后确定发布配置。 |
 | **全站容量硬护栏** | `MAX_TOTAL_ROOMS = 5000`，`MAX_STORAGE_MB = 2048`（含 `WAL_RESERVE_MB = 64` 预留） | **双重拦截**：① `POST /api/rooms` 建房前校验总房数与全站总占用（db+wal+shm+内存待落盘+WAL 预留），超限返 `503` 且绝不删旧房；② **已有房间接受增量写入前同样校验全站剩余预算**，超限时拒绝扩容写入（返 `4413`），仅放行可缩小体积的删除操作，防止已有房间写穿全站 2048 MB |
 | **闲置与空房 TTL 巡检** | `ROOM_IDLE_TTL_DAYS = 30`（`0` 关闭全部自动清理），`EMPTY_ROOM_TTL_HOURS = 24`（空房短 TTL），`SWEEPER_INTERVAL_MS = 3600000`；测试态支持 `ROOM_IDLE_TTL_SECONDS` 与注入时钟 | 巡检优先按 `EMPTY_ROOM_TTL_HOURS` 清理 `has_connected = 0 OR object_count = 0` 的长期空房，按 `ROOM_IDLE_TTL_DAYS` 清理常规闲置房；批量删行后按需执行 `PRAGMA incremental_vacuum(256)` 归还磁盘页 |
@@ -497,8 +497,8 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | `EMPTY_ROOM_TTL_HOURS` | `24` | 空房（从未连过 WS 或 0 对象）短周期清理小时数；`ROOM_IDLE_TTL_DAYS=0` 时同步关闭 |
 | `ROOM_IDLE_TTL_SECONDS` | *（空，仅 `NODE_ENV=test` 生效）* | 自动化测试专用短周期 TTL，生产环境启动时显式忽略 |
 | `SWEEPER_INTERVAL_MS` | `3600000` | TTL 巡检间隔（默认 1 小时；测试态可配短值） |
-| `FLUSH_DEBOUNCE_MS` | `500` | 增量写盘短防抖窗口（ms） |
-| `FLUSH_MAX_WAIT_MS` | `1500` | 增量写盘最大等待上限（ms，不随连续写入重置，保障 RPO ≤ 3 s） |
+| `FLUSH_DEBOUNCE_MS` | `500` | 增量写盘短防抖窗口（ms，正常运行上限 1500） |
+| `FLUSH_MAX_WAIT_MS` | `1500` | 增量刷盘调度上限（ms，正常运行上限 1500），持续写入时保持首批截止时间 |
 | `ROOM_MEMORY_IDLE_MS` | `60000` | 零连接房间从内存卸载前的闲置窗口（ms） |
 | `MAX_ACTIVE_ROOMS_IN_MEMORY` | `200` | 内存活跃房间数硬上限 |
 | `MAX_ACTIVE_ROOMS_BYTES_MB` | `16` | 驻留、预计增长及临时文档共用的编码预算（MiB），发布前在目标容器校准 |
