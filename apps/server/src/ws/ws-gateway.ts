@@ -56,6 +56,7 @@ interface Session {
   readonly syncBucket: TokenBucket;
   presence?: Presence;
   lastSequence: number;
+  receivedStep1: boolean;
   closing: boolean;
   cancelPing?: () => void;
   cancelDeadline?: () => void;
@@ -184,6 +185,7 @@ export class WsGateway {
         ...this.limits.sessionBuckets(),
         closing: false,
         lastSequence: 0,
+        receivedStep1: false,
         chunks: new ChunkReassembler(this.clock, () =>
           this.#closeProtocol(session),
         ),
@@ -279,6 +281,7 @@ export class WsGateway {
 
   #onSync(session: Session, frame: SyncFrame): void {
     const { type, data } = readSyncPayload(frame.payload);
+    const wasFull = session.room.fullStorageBytes !== undefined;
     if (type === sync.messageYjsSyncStep1) {
       if (frame.clientSeq !== 0)
         throw new RangeError("Invalid handshake sequence");
@@ -288,6 +291,19 @@ export class WsGateway {
           sync.writeSyncStep2(encoder, session.room.doc, data),
         ),
       );
+      if (session.receivedStep1) {
+        try {
+          this.rooms.recheckStorage(session.room);
+        } catch {
+          this.#closeStorageError(session);
+          return;
+        }
+        this.#publishStorage(
+          session,
+          wasFull && session.room.fullStorageBytes === undefined,
+        );
+      }
+      session.receivedStep1 = true;
       return;
     }
     if (
@@ -296,16 +312,16 @@ export class WsGateway {
     )
       throw new RangeError("Invalid write sequence");
 
-    const code = this.rooms.applyUpdate(session.room, data);
+    let code: ReturnType<RoomManager["applyUpdate"]>;
+    try {
+      code = this.rooms.applyUpdate(session.room, data);
+    } catch {
+      this.#closeStorageError(session);
+      return;
+    }
     if (code) {
       if (code === ErrorCode.ROOM_STORAGE_FULL) {
-        const storageBytes =
-          this.rooms.describeRoom(session.room.id)?.storageBytes ?? 0;
-        const full: ProtocolFrame = {
-          type: FrameType.CTRL,
-          message: { type: "ROOM_STORAGE_FULL", storageBytes },
-        };
-        this.#send(session, full);
+        this.#publishStorage(session, !wasFull);
       }
       // eslint-disable-next-line security/detect-object-injection -- the room manager returns a closed set of error codes.
       this.#closeSession(session, WsCloseCode[code], code);
@@ -318,11 +334,27 @@ export class WsGateway {
     );
     const frames = this.#syncFrames(broadcast);
     for (const peer of this.#peers(session)) this.#sendFrames(peer, frames);
+    if (wasFull && session.room.fullStorageBytes === undefined)
+      this.#publishStorage(session, true);
     this.#send(session, {
       type: FrameType.SYNC_ACK,
       ackedSeq: frame.clientSeq,
       serverTimeMs: this.clock.now(),
     });
+  }
+
+  #publishStorage(session: Session, broadcast: boolean): void {
+    const storageBytes = session.room.fullStorageBytes;
+    const status = encodeFrame({
+      type: FrameType.CTRL,
+      message:
+        storageBytes === undefined
+          ? { type: "ROOM_WRITABLE" }
+          : { type: "ROOM_STORAGE_FULL", storageBytes },
+    });
+    if (broadcast)
+      for (const peer of this.#peers(session)) this.#sendBinary(peer, status);
+    this.#sendBinary(session, status);
   }
 
   #onAwareness(session: Session, payload: Uint8Array): boolean {
@@ -422,6 +454,11 @@ export class WsGateway {
       WsCloseCode.PROTOCOL_ERROR,
       ErrorCode.PROTOCOL_ERROR,
     );
+  }
+
+  #closeStorageError(session: Session): void {
+    this.#logRejection(session.room.id, 1011);
+    this.#closeSession(session, 1011, "INTERNAL_ERROR");
   }
 
   #closeSession(session: Session, code: number, reason: string): void {

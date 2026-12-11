@@ -20,11 +20,13 @@ export interface ActiveRoom {
   readonly id: string;
   readonly doc: Y.Doc;
   readonly connections: ReadonlySet<object>;
+  readonly fullStorageBytes: number | undefined;
 }
 
 interface ManagedRoom extends ActiveRoom {
   readonly connections: Set<object>;
   readonly persistence: RoomPersistence;
+  fullStorageBytes: number | undefined;
   cancelIdle: (() => void) | undefined;
   compactionPending: boolean;
 }
@@ -104,7 +106,7 @@ export class RoomManager {
       ),
       createdAt: metadata.createdAt,
       activeConnections: room?.connections.size ?? 0,
-      storageBytes: metadata.storageBytes,
+      storageBytes: room?.fullStorageBytes ?? metadata.storageBytes,
       isStorageFull: metadata.isFull,
     };
   }
@@ -195,31 +197,73 @@ export class RoomManager {
       return ErrorCode.ROOM_NOT_FOUND;
 
     const candidate = new Y.Doc({ gc: true });
+    const before = Y.encodeStateAsUpdate(current.doc);
     try {
       getRoomRoots(candidate);
-      Y.applyUpdate(candidate, Y.encodeStateAsUpdate(current.doc));
-      Y.applyUpdate(candidate, update);
-      if (
-        candidate.store.pendingStructs !== null ||
-        candidate.store.pendingDs !== null
-      ) {
+      try {
+        Y.applyUpdate(candidate, before);
+        Y.applyUpdate(candidate, update);
+        if (
+          candidate.store.pendingStructs !== null ||
+          candidate.store.pendingDs !== null
+        ) {
+          return ErrorCode.PROTOCOL_ERROR;
+        }
+      } catch {
         return ErrorCode.PROTOCOL_ERROR;
       }
-      if (
-        Y.encodeStateAsUpdate(candidate).byteLength >
-        this.#config.instance.maxRoomStorageBytes
-      ) {
+      const snapshot = Y.encodeStateAsUpdate(candidate);
+      if (Buffer.from(before).equals(snapshot)) return undefined;
+
+      const full = current.fullStorageBytes !== undefined;
+      const limit = this.#config.instance.maxRoomStorageBytes;
+      const compactAt = Math.floor(limit * (3.9 / 4));
+      const deletion =
+        snapshot.byteLength < before.byteLength &&
+        Buffer.from(Y.encodeStateVector(current.doc)).equals(
+          Y.encodeStateVector(candidate),
+        );
+      if (full ? !deletion : snapshot.byteLength > limit) {
+        if (!full) {
+          this.#store.markFull(current.id);
+          current.fullStorageBytes = before.byteLength;
+        }
         return ErrorCode.ROOM_STORAGE_FULL;
       }
-    } catch {
-      return ErrorCode.PROTOCOL_ERROR;
+
+      if (
+        full ||
+        current.persistence.estimatedBytes + update.byteLength >= compactAt
+      ) {
+        const stillFull = full && snapshot.byteLength >= this.#writableBytes;
+        current.persistence.touch();
+        current.persistence.compact(candidate, snapshot, stillFull);
+        current.fullStorageBytes = stillFull ? snapshot.byteLength : undefined;
+        Y.applyUpdate(current.doc, update);
+      } else {
+        Y.applyUpdate(current.doc, update);
+        current.persistence.enqueue(update);
+      }
+      return undefined;
     } finally {
       candidate.destroy();
     }
+  }
 
-    Y.applyUpdate(current.doc, update);
-    current.persistence.enqueue(update);
-    return undefined;
+  recheckStorage(room: ActiveRoom): void {
+    const current = this.#rooms.get(room.id);
+    if (current !== room || current.fullStorageBytes === undefined) return;
+    const snapshot = Y.encodeStateAsUpdate(current.doc);
+    if (snapshot.byteLength < this.#writableBytes) {
+      current.persistence.compact(current.doc, snapshot, false);
+      current.fullStorageBytes = undefined;
+    } else {
+      current.fullStorageBytes = snapshot.byteLength;
+    }
+  }
+
+  get #writableBytes(): number {
+    return Math.floor(this.#config.instance.maxRoomStorageBytes * (3.8 / 4));
   }
 
   beginShutdown(): void {
@@ -280,6 +324,9 @@ export class RoomManager {
       id: saved.id,
       doc,
       connections: new Set(),
+      fullStorageBytes: saved.isFull
+        ? Y.encodeStateAsUpdate(doc).byteLength
+        : undefined,
       persistence: new RoomPersistence(this.#store, saved, doc, {
         clock: this.#clock,
         flushDebounceMs: this.#config.flushDebounceMs,

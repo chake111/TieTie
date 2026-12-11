@@ -76,6 +76,7 @@ export class SqliteRoomStore {
   readonly #insertRoom;
   readonly #findMetadata;
   readonly #markConnected;
+  readonly #markFull;
   readonly #readRoom;
   readonly #appendUpdate;
   readonly #replaceSnapshot;
@@ -96,6 +97,9 @@ export class SqliteRoomStore {
       UPDATE rooms SET has_connected = 1, last_active_at = MAX(last_active_at, ?)
       WHERE id = ?
     `);
+    this.#markFull = db.prepare<[string]>(
+      "UPDATE rooms SET is_full = 1 WHERE id = ?",
+    );
     const findSnapshot = db.prepare<[string], SnapshotRow>(
       `SELECT ${ROOM_COLUMNS}, snapshot FROM rooms WHERE id = ?`,
     );
@@ -126,11 +130,11 @@ export class SqliteRoomStore {
       WHERE id = @id
     `);
     const updateSnapshot = db.prepare<
-      MetadataUpdate & { snapshot: Uint8Array }
+      MetadataUpdate & { snapshot: Uint8Array; isFull: number | null }
     >(`
       UPDATE rooms
       SET title = @title, snapshot = @snapshot, object_count = @objectCount,
-          storage_bytes = @storageBytes,
+          storage_bytes = @storageBytes, is_full = COALESCE(@isFull, is_full),
           last_active_at = MAX(last_active_at, @lastActiveAt)
       WHERE id = @id
     `);
@@ -146,8 +150,14 @@ export class SqliteRoomStore {
       },
     );
     this.#replaceSnapshot = db.transaction(
-      (metadata: MetadataUpdate, snapshot: Uint8Array) => {
-        if (updateSnapshot.run({ ...metadata, snapshot }).changes !== 1) {
+      (
+        metadata: MetadataUpdate,
+        snapshot: Uint8Array,
+        isFull: number | null,
+      ) => {
+        if (
+          updateSnapshot.run({ ...metadata, snapshot, isFull }).changes !== 1
+        ) {
           throw new Error("Room is missing");
         }
         deleteUpdates.run(metadata.id);
@@ -190,6 +200,11 @@ export class SqliteRoomStore {
     return this.#readRoom(id);
   }
 
+  markFull(id: string): void {
+    if (this.#markFull.run(id).changes !== 1)
+      throw new Error("Room is missing");
+  }
+
   appendUpdate(
     id: string,
     update: Uint8Array,
@@ -207,10 +222,12 @@ export class SqliteRoomStore {
     snapshot: Uint8Array,
     summary: RoomSummary,
     lastActiveAt: number,
+    isFull?: boolean,
   ): void {
     this.#replaceSnapshot(
       { ...summary, id, storageBytes: snapshot.byteLength, lastActiveAt },
       snapshot,
+      isFull === undefined ? null : Number(isFull),
     );
   }
 

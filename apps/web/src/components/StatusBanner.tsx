@@ -34,15 +34,27 @@ function statusNotice(status: SyncStatus): string | undefined {
 export function StatusBanner({
   status,
   onRetry,
+  onRecheckStorage,
 }: {
   status?: SyncStatus;
   onRetry(): void;
+  onRecheckStorage(): void;
 }) {
   const notice = status && statusNotice(status);
   if (!notice) return null;
   return (
     <aside className="status-banner" role="alert">
       <span>{notice}</span>
+      {status?.isStorageFull && (
+        <button
+          type="button"
+          className="quiet-button"
+          disabled={status.state !== "CONNECTED"}
+          onClick={onRecheckStorage}
+        >
+          重新检查
+        </button>
+      )}
       {status?.issue === "SERVER_BUSY" && status.state === "REJECTED" && (
         <button type="button" className="quiet-button" onClick={onRetry}>
           重试

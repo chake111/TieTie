@@ -24,6 +24,7 @@ export class RoomPersistence {
   readonly #doc: Y.Doc;
   readonly #options: PersistenceOptions;
   readonly #pending: Uint8Array[] = [];
+  #pendingBytes = 0;
   #cancelDebounce: (() => void) | undefined;
   #cancelDeadline: (() => void) | undefined;
   #snapshotBytes: number;
@@ -48,10 +49,15 @@ export class RoomPersistence {
     this.#lastActiveAt = room.lastActiveAt;
   }
 
+  get estimatedBytes(): number {
+    return this.#snapshotBytes + this.#updateBytes + this.#pendingBytes;
+  }
+
   enqueue(update: Uint8Array): void {
     if (this.#closed) throw new Error("Room persistence is closed");
     const { clock, flushDebounceMs, flushMaxWaitMs } = this.#options;
     this.#pending.push(new Uint8Array(update));
+    this.#pendingBytes += update.byteLength;
     this.touch();
     this.#cancelDeadline ??= clock.setTimeout(
       this.#flushFromTimer,
@@ -98,14 +104,18 @@ export class RoomPersistence {
     this.#finishBatch();
   }
 
-  compact(): void {
+  compact(
+    doc = this.#doc,
+    snapshot = Y.encodeStateAsUpdate(doc),
+    isFull?: boolean,
+  ): void {
     if (this.#closed) throw new Error("Room persistence is closed");
-    const snapshot = Y.encodeStateAsUpdate(this.#doc);
     this.#store.replaceSnapshot(
       this.#id,
       snapshot,
-      this.#summary(),
+      this.#summary(doc),
       this.#lastActiveAt,
+      isFull,
     );
     this.#snapshotBytes = snapshot.byteLength;
     this.#updateCount = 0;
@@ -118,8 +128,8 @@ export class RoomPersistence {
     this.#closed = true;
   }
 
-  #summary(): RoomSummary {
-    const view = normalizeRoom(getRoomRoots(this.#doc));
+  #summary(doc = this.#doc): RoomSummary {
+    const view = normalizeRoom(getRoomRoots(doc));
     return { title: view.title, objectCount: countRoomObjects(view) };
   }
 
@@ -133,6 +143,7 @@ export class RoomPersistence {
   #finishBatch(): void {
     this.#cancelTimers();
     this.#pending.length = 0;
+    this.#pendingBytes = 0;
   }
 
   #flushFromTimer = () => {

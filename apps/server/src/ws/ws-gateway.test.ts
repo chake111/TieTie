@@ -147,6 +147,120 @@ function applySyncFrame(doc: Y.Doc, frame: SyncFrame) {
   );
 }
 
+it.each([128, 4_192_000])(
+  "preserves the authoritative snapshot on overflow with %i existing content bytes",
+  async (initialBytes) => {
+    const { connect, roomId, store } = await fixture();
+    const id = await roomId();
+    const writer = connect(id);
+    const observer = connect(id);
+    await Promise.all([ready(writer), ready(observer)]);
+    const authored = new Y.Doc();
+    const before = new Y.Doc();
+    const after = new Y.Doc();
+    try {
+      const elements = getRoomRoots(authored).elements;
+      elements.set(
+        "kept",
+        new Y.Map<unknown>([
+          ["type", "sticky"],
+          ["text", new Y.Text("x".repeat(initialBytes))],
+        ]),
+      );
+      const write = (peer: Peer, update: Uint8Array, seq: number) =>
+        sendSync(
+          peer,
+          encoding.encode((encoder) => sync.writeUpdate(encoder, update)),
+          seq,
+        );
+      const ack = (ackedSeq: number) =>
+        expect.objectContaining({ type: FrameType.SYNC_ACK, ackedSeq });
+      async function pull(peer: Peer, doc: Y.Doc) {
+        const offset = peer.frames.length;
+        sendStep1(peer, doc);
+        await vi.waitFor(() => {
+          const step = readSyncFrames(peer.frames.slice(offset)).find(
+            (frame) => syncType(frame) === sync.messageYjsSyncStep2,
+          );
+          if (!step) throw new Error("Expected authoritative snapshot");
+          applySyncFrame(doc, step);
+        });
+      }
+
+      write(writer, Y.encodeStateAsUpdate(authored), 1);
+      await vi.waitFor(() => expect(writer.frames).toContainEqual(ack(1)));
+      await pull(observer, before);
+      const previous = Y.encodeStateAsUpdate(before);
+      const prior = Y.encodeStateVector(authored);
+      elements.set(
+        "overflow",
+        new Y.Map<unknown>([
+          ["type", "sticky"],
+          ["text", new Y.Text("y".repeat(4_194_304 - initialBytes))],
+        ]),
+      );
+      write(writer, Y.encodeStateAsUpdate(authored, prior), 2);
+      expect(await writer.closed).toEqual({
+        code: 4413,
+        reason: "ROOM_STORAGE_FULL",
+      });
+      const full = expect.objectContaining({
+        type: FrameType.CTRL,
+        message: { type: "ROOM_STORAGE_FULL", storageBytes: previous.length },
+      });
+      expect(writer.frames).toContainEqual(full);
+      expect(writer.frames).not.toContainEqual(ack(2));
+      await vi.waitFor(() => expect(observer.frames).toContainEqual(full));
+      expect(store.getRoomMetadata(id)?.isFull).toBe(true);
+
+      const late = connect(id);
+      await ready(late);
+      expect(late.frames[0]).toMatchObject({
+        message: { type: "SESSION_READY", isStorageFull: true },
+      });
+      await pull(late, after);
+      expect(Y.encodeStateAsUpdate(after)).toEqual(previous);
+
+      // An already-integrated write must still ACK when a client reconnects.
+      write(late, previous, 1);
+      await vi.waitFor(() => expect(late.frames).toContainEqual(ack(1)));
+
+      const vector = Y.encodeStateVector(after);
+      const target = getRoomRoots(after).elements;
+      after.transact(() => {
+        target.delete("kept");
+        target.set("replacement", new Y.Map<unknown>([["type", "sticky"]]));
+      });
+      write(late, Y.encodeStateAsUpdate(after, vector), 2);
+      expect(await late.closed).toEqual({
+        code: 4413,
+        reason: "ROOM_STORAGE_FULL",
+      });
+      expect(late.frames).not.toContainEqual(ack(2));
+      expect(store.getRoomMetadata(id)?.isFull).toBe(true);
+
+      const removeFrom = Y.encodeStateVector(before);
+      getRoomRoots(before).elements.delete("kept");
+      write(observer, Y.encodeStateAsUpdate(before, removeFrom), 1);
+      await vi.waitFor(() => expect(observer.frames).toContainEqual(ack(1)));
+      expect(observer.frames).toContainEqual({
+        type: FrameType.CTRL,
+        message: { type: "ROOM_WRITABLE" },
+      });
+      expect(store.readRoom(id)).toMatchObject({
+        isFull: false,
+        objectCount: 0,
+        updates: [],
+      });
+    } finally {
+      authored.destroy();
+      before.destroy();
+      after.destroy();
+    }
+  },
+  15_000,
+);
+
 it("separates Origin rejection from upgraded room errors and closes live sockets on shutdown", async () => {
   const { app, db, connect, roomId, logs } = await fixture();
   const id = await roomId();

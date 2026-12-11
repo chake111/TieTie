@@ -414,6 +414,7 @@ export function RoomPage({
       <StatusBanner
         status={status}
         onRetry={() => clientRef.current?.retry()}
+        onRecheckStorage={() => clientRef.current?.recheckStorage()}
       />
       {room && status?.hasLoadedSnapshot && (
         <BottomToolbar

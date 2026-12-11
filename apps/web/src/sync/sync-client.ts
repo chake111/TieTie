@@ -141,6 +141,12 @@ export class SyncClient {
     }
   }
 
+  recheckStorage(): void {
+    if (this.#state !== "CONNECTED" || !this.#isStorageFull) return;
+    this.#requestSnapshot();
+    this.#pump();
+  }
+
   sendAwareness(payload: Uint8Array): boolean {
     const socket = this.#socket;
     if (!socket || this.#state !== "CONNECTED") return false;
@@ -237,12 +243,7 @@ export class SyncClient {
       this.#reject("SCHEMA_UNSUPPORTED");
       return;
     }
-    this.#outbox.push({
-      payload: encoding.encode((encoder) =>
-        sync.writeSyncStep1(encoder, this.#doc),
-      ),
-      isWrite: false,
-    });
+    this.#requestSnapshot();
     if (this.#offlineUpdates.length) {
       this.#outbox.push(writeUpdate(Y.mergeUpdates(this.#offlineUpdates)));
       this.#offlineUpdates = [];
@@ -253,6 +254,15 @@ export class SyncClient {
     this.#retryAttempt = 0;
     this.#publish();
     this.#pump();
+  }
+
+  #requestSnapshot(): void {
+    this.#outbox.push({
+      payload: encoding.encode((encoder) =>
+        sync.writeSyncStep1(encoder, this.#doc),
+      ),
+      isWrite: false,
+    });
   }
 
   #onSync(frame: SyncFrame): void {
