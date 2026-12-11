@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
+import { decodeFrame, FrameType } from "../../packages/shared/src/protocol";
 import { arrows, expect, notes, stage, withGuest } from "./helpers/board";
 import { withCompose } from "./helpers/compose";
 import { crdt, rawRoom, submitRoomDoc } from "./helpers/raw-room";
@@ -23,6 +25,33 @@ const script = await readFile(
 const serverPackage = fileURLToPath(
   new URL("../../apps/server/package.json", import.meta.url),
 );
+const read = createRequire(serverPackage)("lib0/decoding") as {
+  createDecoder(payload: Uint8Array): unknown;
+  readVarUint(decoder: unknown): number;
+  readVarString(decoder: unknown): string;
+};
+
+function watchCursorSamples(page: Page): ReadonlySet<number> {
+  const samples = new Set<number>();
+  page.on("websocket", (socket) => {
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload === "string" || payload.at(0) !== FrameType.AWARENESS)
+        return;
+      const frame = decodeFrame(payload);
+      if (frame.type !== FrameType.AWARENESS) return;
+      const decoder = read.createDecoder(frame.payload);
+      if (read.readVarUint(decoder) !== 1) return;
+      read.readVarUint(decoder);
+      const clock = read.readVarUint(decoder);
+      const state: { nickname?: string } | null = JSON.parse(
+        read.readVarString(decoder),
+      );
+      if (state?.nickname === "采样光标") samples.add(clock - 1);
+    });
+  });
+  return samples;
+}
+
 const peerResult = (stdout: string) =>
   JSON.parse(stdout.trim().split("\n").at(-1)!) as {
     clients: number;
@@ -124,11 +153,11 @@ async function measureBoard(page: Page, durationMs: number) {
       new Promise<{
         frames: number[];
         objectMs: number[];
-        cursorTimes: Record<number, number>;
+        cursorTimes: [number, number][];
       }>((resolve) => {
         const frames: number[] = [];
         const objectMs: number[] = [];
-        const cursorTimes: Record<number, number> = {};
+        const cursorTimes: [number, number][] = [];
         const begin = performance.now();
         let previous = begin;
         let lastObject = 0;
@@ -157,10 +186,10 @@ async function measureBoard(page: Page, durationMs: number) {
           const x = Number(
             cursor?.style.transform.match(/translate\(([-.\d]+)px/)?.[1],
           );
-          if (Number.isFinite(x)) {
-            const next = Math.min(146, Math.floor((x - 100 + 1) / 4));
-            while (lastCursor < next)
-              cursorTimes[++lastCursor] = performance.timeOrigin + now;
+          const sequence = Math.floor((x - 100 + 1) / 4);
+          if (sequence > lastCursor) {
+            cursorTimes.push([sequence, performance.timeOrigin + now]);
+            lastCursor = sequence;
           }
           if (now - begin >= duration)
             resolve({ frames, objectMs, cursorTimes });
@@ -235,6 +264,15 @@ test("measures a persisted 500-object board with 20 real connections from four s
         headless: false,
       });
       try {
+        const firstScreen = async (page: Page) => {
+          const began = performance.now();
+          await page.goto(room, { waitUntil: "commit" });
+          await expect(notes(page)).toHaveCount(220);
+          await expect(
+            page.getByRole("button", { name: "便签", exact: true }),
+          ).toBeEnabled();
+          return performance.now() - began;
+        };
         const cold: number[] = [];
         for (let sample = 0; sample < 10; sample++) {
           await expect
@@ -244,18 +282,81 @@ test("measures a persisted 500-object board with 20 real connections from four s
             })
             .toBe(0);
           await withGuest(chrome, stack.origin, async (page) => {
-            const began = performance.now();
-            await page.goto(room, { waitUntil: "commit" });
-            await expect(notes(page)).toHaveCount(220);
-            await expect(
-              page.getByRole("button", { name: "便签", exact: true }),
-            ).toBeEnabled();
-            cold.push(performance.now() - began);
+            cold.push(await firstScreen(page));
           });
         }
+        const warm = await chrome.newContext({ baseURL: stack.origin });
+        await firstScreen(await warm.newPage());
+        const startAt = Date.now() + 14_000;
+        const cohorts = [1, 7, 13].map((slot) =>
+          stack.runPeer(script, [
+            room,
+            "load",
+            "6",
+            String(slot),
+            String(startAt),
+          ]),
+        );
+        const local = execute(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            script,
+            serverPackage,
+            stack.origin.replace("http:", "ws:"),
+            stack.origin,
+            room,
+            "load",
+            "1",
+            "0",
+            String(startAt),
+          ],
+          { timeout: 60_000 },
+        ).then(({ stdout }) => stdout);
+        const clients = Promise.all([local, ...cohorts]).catch(
+          (error: unknown) => {
+            const stderr =
+              error instanceof Error && "stderr" in error
+                ? String(error.stderr)
+                : "";
+            const diagnostic = stderr.match(
+              /^Error: Benchmark peer[^\r\n]*/m,
+            )?.[0];
+            throw new Error(diagnostic ?? "Benchmark cohort failed");
+          },
+        );
+        void clients.catch(() => {});
+        const path = room.replace("/r/", "/api/rooms/");
+        const liveSeats = async () => {
+          const reply = await request.get(stack.origin + path);
+          expect(reply.status()).toBe(200);
+          return (await reply.json()).activeConnections;
+        };
+        await Promise.race([
+          expect.poll(liveSeats, { timeout: 12_000 }).toBe(20),
+          clients.then(() => {
+            throw new Error("Load completed before all seats were ready");
+          }),
+        ]);
+        await warm.close();
+        await expect.poll(liveSeats).toBe(19);
+        await delay(Math.max(0, startAt + 250 - Date.now()));
+
+        const loaded: number[] = [];
+        for (let sample = 0; sample < 10; sample++) {
+          await withGuest(chrome, stack.origin, async (page) => {
+            loaded.push(await firstScreen(page));
+            await expect(
+              page.locator(".note-text").filter({ hasText: /^采样\|/ }),
+            ).toHaveCount(1);
+            await expect.poll(liveSeats).toBe(20);
+          });
+          await expect.poll(liveSeats).toBe(19);
+        }
         await withGuest(chrome, stack.origin, async (page) => {
-          await page.goto(room);
-          await expect(notes(page)).toHaveCount(220);
+          const receivedCursors = watchCursorSamples(page);
+          await firstScreen(page);
           await expect(
             page.getByRole("article", { name: /^(矩形|圆形)$/ }),
           ).toHaveCount(100);
@@ -267,60 +368,26 @@ test("measures a persisted 500-object board with 20 real connections from four s
           await expect(page.getByRole("article", { name: "批注" })).toHaveCount(
             30,
           );
-          const startAt = Date.now() + 10_000;
-          const cohorts = [1, 7, 13].map((slot) =>
-            stack.runPeer(script, [
-              room,
-              "load",
-              "6",
-              String(slot),
-              String(startAt),
-            ]),
-          );
-          const local = execute(
-            process.execPath,
-            [
-              "--input-type=module",
-              "-e",
-              script,
-              serverPackage,
-              stack.origin.replace("http:", "ws:"),
-              stack.origin,
-              room,
-              "load",
-              "1",
-              "0",
-              String(startAt),
-            ],
-            { timeout: 40_000 },
-          ).then(({ stdout }) => stdout);
-          const clients = Promise.all([local, ...cohorts]);
-          void clients.catch(() => {});
-          const path = room.replace("/r/", "/api/rooms/");
-          await expect
-            .poll(
-              async () => {
-                const reply = await request.get(stack.origin + path);
-                return (await reply.json()).activeConnections;
-              },
-              { timeout: 10_000 },
-            )
-            .toBe(20);
-          await delay(Math.max(0, startAt - Date.now()));
+          await expect.poll(liveSeats).toBe(20);
           const measured = measureBoard(page, 12_750);
           void measured.catch(() => {});
-          await interact(page, startAt + 12_000);
-          const [metrics, results] = await Promise.all([measured, clients]);
+          await interact(page, Date.now() + 12_000);
+          const metrics = await measured;
+          await expect.poll(liveSeats).toBe(20);
+          const results = await clients;
           const [leader, ...peers] = results.map(peerResult);
           const sourceAddresses = new Set(
             peers.flatMap((peer) => peer.addresses),
           );
           expect(sourceAddresses.size).toBe(3);
           expect(peers.map((peer) => peer.clients)).toEqual([6, 6, 6]);
-          const cursorMs = leader!.samples.flatMap((sentAt, index) => {
-            const time = metrics.cursorTimes[index + 1];
-            return time === undefined ? [] : [time - sentAt];
-          });
+          const cursorMs = metrics.cursorTimes.flatMap(
+            ([sequence, renderedAt]) => {
+              if (!receivedCursors.has(sequence)) return [];
+              const sentAt = leader!.samples.at(sequence - 1);
+              return sentAt === undefined ? [] : [renderedAt - sentAt];
+            },
+          );
           const resultsSummary = {
             connections: 20,
             frameSamples: metrics.frames.length,
@@ -332,6 +399,8 @@ test("measures a persisted 500-object board with 20 real connections from four s
             cursorP95Ms: percentile(cursorMs, 0.95),
             coldSamples: cold.length,
             coldP95Ms: percentile(cold, 0.95),
+            loadedSamples: loaded.length,
+            loadedP95Ms: percentile(loaded, 0.95),
           };
           console.log("500-object benchmark " + JSON.stringify(resultsSummary));
           expect(resultsSummary.frameSamples).toBeGreaterThanOrEqual(300);
@@ -341,14 +410,22 @@ test("measures a persisted 500-object board with 20 real connections from four s
           expect(resultsSummary.objectP95Ms).toBeLessThanOrEqual(200);
           expect(resultsSummary.cursorSamples).toBeGreaterThanOrEqual(100);
           expect(resultsSummary.cursorP95Ms).toBeLessThanOrEqual(250);
+          expect(resultsSummary.coldSamples).toBeGreaterThanOrEqual(10);
           expect(resultsSummary.coldP95Ms).toBeLessThanOrEqual(2000);
+          expect(resultsSummary.loadedSamples).toBeGreaterThanOrEqual(10);
+          expect(resultsSummary.loadedP95Ms).toBeLessThanOrEqual(2000);
           await expect(stage(page)).toBeVisible();
         });
       } finally {
         await chrome.close();
       }
     },
-    { roomMemoryIdleMs: 100, browserSuite: true, appCpus: 2 },
+    {
+      roomMemoryIdleMs: 100,
+      getRoomRatePerMinute: 600,
+      browserSuite: true,
+      appCpus: 2,
+    },
   );
 });
 

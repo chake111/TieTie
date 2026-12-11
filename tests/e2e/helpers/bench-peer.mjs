@@ -185,7 +185,7 @@ try {
   if (mode === "hold") {
     await delay(Math.max(1, startAt + 8_000 - Date.now()));
   } else {
-    for (let sample = 1; sample <= 146; sample++) {
+    for (let sample = 1; sample <= 420; sample++) {
       await delay(Math.max(0, startAt + sample * 83 - Date.now()));
       const sentAt = performance.timeOrigin + performance.now();
       clients.forEach((client, index) => {
