@@ -18,6 +18,7 @@ import {
   getRoomRoots,
   reassembleSyncChunks,
   type ProtocolFrame,
+  type SyncChunkFrame,
   type SyncFrame,
 } from "@tietie/shared";
 import { createApp, shutdown } from "../app.js";
@@ -134,19 +135,38 @@ function syncType(frame: SyncFrame) {
 }
 
 function readSyncFrames(frames: ProtocolFrame[]) {
-  const plain: SyncFrame[] = [];
-  let chunks: Extract<ProtocolFrame, { type: 3 }>[] = [];
+  // A slice can start inside a transfer that is still arriving. Group by
+  // transfer metadata so trailing fragments never join a later transfer.
+  const resolved: (SyncFrame | undefined)[] = [];
+  const pending = new Map<
+    string,
+    { index: number; chunks: SyncChunkFrame[] }
+  >();
   for (const frame of frames) {
-    if (frame.type === FrameType.SYNC) plain.push(frame);
-    if (frame.type === FrameType.SYNC_CHUNK) {
-      chunks.push(frame);
-      if (chunks.length === frame.totalChunks) {
-        plain.push(reassembleSyncChunks(chunks));
-        chunks = [];
-      }
+    if (frame.type === FrameType.SYNC) {
+      resolved.push(frame);
+      continue;
+    }
+    if (frame.type !== FrameType.SYNC_CHUNK) continue;
+    const key = [
+      frame.transferId,
+      frame.clientSeq,
+      frame.totalChunks,
+      frame.totalBytes,
+    ].join(":");
+    let group = pending.get(key);
+    if (!group) {
+      group = { index: resolved.length, chunks: [] };
+      pending.set(key, group);
+      resolved.push(undefined);
+    }
+    group.chunks.push(frame);
+    if (group.chunks.length === frame.totalChunks) {
+      resolved[group.index] = reassembleSyncChunks(group.chunks);
+      pending.delete(key);
     }
   }
-  return plain;
+  return resolved.filter((frame): frame is SyncFrame => frame !== undefined);
 }
 
 function applySyncFrame(doc: Y.Doc, frame: SyncFrame) {
@@ -157,6 +177,13 @@ function applySyncFrame(doc: Y.Doc, frame: SyncFrame) {
     null,
   );
 }
+
+it("ignores an incomplete chunk transfer preceding a complete one", () => {
+  const stale = encodeSyncFrames(new Uint8Array(60_001), 1, 30).slice(1);
+  const current = encodeSyncFrames(new Uint8Array(60_001), 2, 31);
+  const frames = [...stale, ...current].map((bytes) => decodeFrame(bytes));
+  expect(readSyncFrames(frames).map((frame) => frame.clientSeq)).toEqual([2]);
+});
 
 it("rejects new rooms at the total room limit and keeps the existing room", async () => {
   const { app, config, connect, roomId, store } = await fixture();
