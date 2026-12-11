@@ -136,6 +136,23 @@ export class RoomPersistence {
     this.#closed = true;
   }
 
+  pause(): () => void {
+    this.#cancelTimers();
+    return () => {
+      if (this.#pending.length === 0 || this.#closed) return;
+      const { clock, flushDebounceMs, flushMaxWaitMs } = this.#options;
+      this.#cancelDeadline = clock.setTimeout(
+        this.#flushFromTimer,
+        Math.min(flushDebounceMs, flushMaxWaitMs),
+      );
+    };
+  }
+
+  discard(): void {
+    this.#finishBatch();
+    this.#closed = true;
+  }
+
   #summary(doc = this.#doc): RoomSummary {
     const view = normalizeRoom(getRoomRoots(doc));
     return { title: view.title, objectCount: countRoomObjects(view) };

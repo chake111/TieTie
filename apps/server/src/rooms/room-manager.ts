@@ -15,6 +15,7 @@ import {
 } from "../storage/sqlite-store.js";
 import { collectDanglingObjects } from "./dangling-gc.js";
 import { RoomPersistence } from "./room-persistence.js";
+import { roomTtls } from "./ttl-sweeper.js";
 
 export interface ActiveRoom {
   readonly id: string;
@@ -394,6 +395,64 @@ export class RoomManager {
     }, delayMs);
   }
 
+  sweepExpiredRooms(): number {
+    const ttl = roomTtls(this.#config);
+    if (this.#stopping || ttl.idle === 0) return 0;
+    const now = this.#clock.now();
+    const online = new Set<string>();
+    for (const room of this.#rooms.values()) {
+      if (room.connections.size > 0) online.add(room.id);
+    }
+    if (online.size > 0) this.#store.refreshActive([...online], now);
+    const expired = this.#store
+      .expiredIds(now - ttl.idle, now - ttl.empty)
+      .filter((id) => !online.has(id));
+    if (expired.length === 0) return 0;
+
+    const paused = new Map<ManagedRoom, () => void>();
+    for (const id of expired) {
+      const room = this.#rooms.get(id);
+      if (!room) continue;
+      room.cancelIdle?.();
+      room.cancelIdle = undefined;
+      paused.set(room, room.persistence.pause());
+      this.#rooms.delete(id);
+      this.#idleRooms.delete(room);
+    }
+    let removed: number;
+    try {
+      removed = this.#store.deleteRooms(expired);
+    } catch (error) {
+      for (const [room, resume] of paused) {
+        this.#rooms.set(room.id, room);
+        this.#idleRooms.add(room);
+        resume();
+        this.#scheduleIdle(room);
+      }
+      throw error;
+    }
+    for (const room of paused.keys()) {
+      room.persistence.discard();
+      room.doc.destroy();
+    }
+
+    const first = expired[0];
+    if (removed && first) {
+      if (this.siteStorageFull) this.#scheduleReclaim(first, 0);
+      else {
+        try {
+          this.#store.reclaim(
+            this.#config.maxStorageBytes - this.#pendingBytes(),
+          );
+        } catch {
+          this.#onStorageError(first);
+        }
+        this.onSiteStorageChange();
+      }
+    }
+    return removed;
+  }
+
   #fitMemory(
     room: ManagedRoom | undefined,
     bytes: number,
@@ -466,16 +525,12 @@ export class RoomManager {
     if (!metadata) return undefined;
     if (room && room.connections.size > 0) return metadata;
 
-    const { instance, roomIdleTtlSeconds } = this.#config;
-    const idleTtlMs =
-      roomIdleTtlSeconds === undefined
-        ? instance.roomIdleTtlDays * 86_400_000
-        : roomIdleTtlSeconds * 1000;
-    if (idleTtlMs === 0) return metadata;
+    const ttl = roomTtls(this.#config);
+    if (ttl.idle === 0) return metadata;
     const ttlMs =
       !metadata.hasConnected || metadata.objectCount === 0
-        ? Math.min(idleTtlMs, instance.emptyRoomTtlHours * 3_600_000)
-        : idleTtlMs;
+        ? ttl.empty
+        : ttl.idle;
     return metadata.lastActiveAt < this.#clock.now() - ttlMs
       ? undefined
       : metadata;

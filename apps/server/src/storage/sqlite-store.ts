@@ -78,6 +78,9 @@ export class SqliteRoomStore {
   readonly #markConnected;
   readonly #setFull;
   readonly #countRooms;
+  readonly #refreshActive;
+  readonly #expiredIds;
+  readonly #deleteRooms;
   readonly #readRoom;
   readonly #appendUpdate;
   readonly #replaceSnapshot;
@@ -104,6 +107,26 @@ export class SqliteRoomStore {
     this.#countRooms = db
       .prepare<[], number>("SELECT count(*) FROM rooms")
       .pluck();
+    const touch = db.prepare<[number, string]>(
+      "UPDATE rooms SET last_active_at = MAX(last_active_at, ?) WHERE id = ?",
+    );
+    this.#refreshActive = db.transaction((ids: string[], now: number) => {
+      for (const id of ids) touch.run(now, id);
+    });
+    this.#expiredIds = db
+      .prepare<[number, number], string>(
+        `
+      SELECT id FROM rooms WHERE last_active_at < ?
+        OR (last_active_at < ? AND (has_connected = 0 OR object_count = 0))
+    `,
+      )
+      .pluck();
+    const deleteRoom = db.prepare<[string]>("DELETE FROM rooms WHERE id = ?");
+    this.#deleteRooms = db.transaction((ids: string[]) => {
+      let removed = 0;
+      for (const id of ids) removed += deleteRoom.run(id).changes;
+      return removed;
+    });
     const findSnapshot = db.prepare<[string], SnapshotRow>(
       `SELECT ${ROOM_COLUMNS}, snapshot FROM rooms WHERE id = ?`,
     );
@@ -211,6 +234,18 @@ export class SqliteRoomStore {
 
   countRooms(): number {
     return this.#countRooms.get() ?? 0;
+  }
+
+  refreshActive(ids: string[], now: number): void {
+    this.#refreshActive(ids, now);
+  }
+
+  expiredIds(idleBefore: number, emptyBefore: number): string[] {
+    return this.#expiredIds.all(idleBefore, emptyBefore);
+  }
+
+  deleteRooms(ids: string[]): number {
+    return this.#deleteRooms(ids);
   }
 
   appendUpdate(

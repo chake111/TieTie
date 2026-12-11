@@ -1,11 +1,12 @@
 import type { SyncStatus } from "../sync/sync-client";
+import { CreateRoomButton } from "./CreateRoomButton";
 
 function statusNotice(status: SyncStatus): string | undefined {
   switch (status.issue) {
     case "SCHEMA_UNSUPPORTED":
       return "应用已更新，请刷新页面。";
     case "ROOM_NOT_FOUND":
-      return "白板已过期。当前内容可查看和复制。";
+      return "白板已过期。当前画布可查看和复制，刷新或关闭页面后将清空。";
     case "ROOM_FULL":
       return "房间人数已满，请稍后重试。";
     case "IP_ROOM_CONN_LIMIT":
@@ -35,16 +36,26 @@ export function StatusBanner({
   status,
   onRetry,
   onRecheckStorage,
+  navigate,
 }: {
   status?: SyncStatus;
   onRetry(): void;
   onRecheckStorage(): void;
+  navigate(path: string): void;
 }) {
   const notice = status && statusNotice(status);
   if (!notice) return null;
   return (
     <aside className="status-banner" role="alert">
       <span>{notice}</span>
+      {status?.issue === "ROOM_NOT_FOUND" && status.hasLoadedSnapshot && (
+        <div className="expired-room-actions">
+          <a href="/" className="quiet-button create-button">
+            返回入口页
+          </a>
+          <CreateRoomButton navigate={navigate} />
+        </div>
+      )}
       {status?.isStorageFull && (
         <button
           type="button"

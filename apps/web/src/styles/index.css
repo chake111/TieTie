@@ -350,6 +350,11 @@ a {
   touch-action: none;
   user-select: none;
 }
+.can-select-text
+  :is(.note-text, .shape-text, .zone-title, .arrow-label, .comment-body) {
+  cursor: text;
+  user-select: text;
+}
 .tool-hand {
   cursor: grab;
 }
@@ -998,6 +1003,16 @@ a {
 .status-banner button {
   min-height: 28px;
   margin-left: 10px;
+}
+.expired-room-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.expired-room-actions button {
+  margin-left: 0;
 }
 .toast {
   z-index: 120;

@@ -7,6 +7,7 @@ import type { readConfig } from "./config.js";
 import { registerRoutes } from "./http/routes.js";
 import { hashRoomFromRequestPath, hashRoomIdForLog } from "./logger.js";
 import { RoomManager } from "./rooms/room-manager.js";
+import { TtlSweeper } from "./rooms/ttl-sweeper.js";
 import { buildSecurityHeaders } from "./security/headers.js";
 import { createIpKey } from "./security/ip-key.js";
 import { RateLimits } from "./security/rate-limiter.js";
@@ -49,7 +50,14 @@ export function createApp(
     limits,
   );
   app.decorate("roomManager", rooms);
+  const sweeper = new TtlSweeper(rooms, config, clock, (removed) => {
+    if (removed === undefined)
+      app.log.warn({ event: "ttl_sweep_failed", code: "SQLITE_WRITE_FAILED" });
+    else app.log.info({ event: "ttl_rooms_removed", code: "OK", removed });
+  });
+  app.addHook("onReady", async () => sweeper.start());
   app.addHook("preClose", async () => {
+    sweeper.stop();
     rooms.beginShutdown();
     await gateway.close();
   });

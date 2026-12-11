@@ -29,14 +29,25 @@ export interface ComposeStack {
   terminate(): Promise<{ elapsedMs: number; exitCode: number }>;
   kill(): Promise<{ confirmedAtMs: number; exitCode: number }>;
   start(): Promise<void>;
+  storageCounts(): Promise<{ rooms: number; objects: number; updates: number }>;
+  ageRoomsAfterStop(ageMs: number): Promise<void>;
 }
 
 export async function withCompose(
   use: (stack: ComposeStack) => Promise<void>,
   {
     idleTtlDays,
+    idleTtlSeconds,
+    sweepIntervalMs,
+    emptyRoomTtlHours,
     browserSuite = false,
-  }: { idleTtlDays?: number; browserSuite?: boolean } = {},
+  }: {
+    idleTtlDays?: number;
+    idleTtlSeconds?: number;
+    sweepIntervalMs?: number;
+    emptyRoomTtlHours?: number;
+    browserSuite?: boolean;
+  } = {},
 ): Promise<void> {
   const project = "tietie-e2e-" + randomUUID().slice(0, 8);
   const port = await localPort();
@@ -72,6 +83,21 @@ export async function withCompose(
   }
   const compose = (args: string[], timeout?: number) =>
     docker([...prefix, ...args], timeout);
+  const readCounts = `
+    SELECT
+      count(*) AS rooms,
+      coalesce(sum(object_count), 0) AS objects,
+      (SELECT count(*) FROM room_updates) AS updates
+    FROM rooms
+  `;
+  function databaseScript(body: string, readonly: boolean) {
+    return `
+      const requireFromServer = require("node:module").createRequire("/app/apps/server/package.json");
+      const Database = requireFromServer("better-sqlite3");
+      const db = new Database("/data/boards/tietie.db", { readonly: ${readonly} });
+      try { ${body} } finally { db.close(); }
+    `;
+  }
   async function appState() {
     const id = await compose(["ps", "-a", "-q", "app"]);
     const state: { ExitCode: number } = JSON.parse(
@@ -87,8 +113,16 @@ export async function withCompose(
   }
 
   try {
-    const ttl =
-      idleTtlDays === undefined ? "" : `ROOM_IDLE_TTL_DAYS=${idleTtlDays}\n`;
+    const ttl = [
+      ["ROOM_IDLE_TTL_DAYS", idleTtlDays],
+      ["ROOM_IDLE_TTL_SECONDS", idleTtlSeconds],
+      ["SWEEPER_INTERVAL_MS", sweepIntervalMs],
+      ["EMPTY_ROOM_TTL_HOURS", emptyRoomTtlHours],
+      ["NODE_ENV", idleTtlSeconds === undefined ? undefined : "test"],
+    ]
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => `${key}=${value}\n`)
+      .join("");
     // The browser worker runs many independent rooms through one local proxy address.
     const traffic = browserSuite
       ? "CREATE_ROOM_RATE_PER_MIN=60\nWS_HANDSHAKE_RATE_PER_MIN=240\n"
@@ -122,6 +156,46 @@ export async function withCompose(
         return { confirmedAtMs, exitCode: await appState() };
       },
       start,
+      async storageCounts() {
+        const counts = await compose([
+          "exec",
+          "-T",
+          "app",
+          "node",
+          "-e",
+          databaseScript(
+            `console.log(JSON.stringify(db.prepare(${JSON.stringify(readCounts)}).get()));`,
+            true,
+          ),
+        ]);
+        return JSON.parse(counts);
+      },
+      async ageRoomsAfterStop(ageMs) {
+        if ((await appState()) !== 137)
+          throw new Error(
+            "Expected the disposable app to have exited from SIGKILL",
+          );
+        await compose([
+          "run",
+          "--rm",
+          "--no-deps",
+          "-T",
+          "app",
+          "node",
+          "-e",
+          databaseScript(
+            `
+            const age = Number(process.argv[1]);
+            if (!Number.isSafeInteger(age) || age <= 0) throw new Error("Invalid fixture age");
+            if (db.prepare("SELECT count(*) FROM room_updates").pluck().get() === 0)
+              throw new Error("Expected persisted increments without snapshot compaction");
+            db.prepare("UPDATE rooms SET last_active_at = ?").run(Date.now() - age);
+          `,
+            false,
+          ),
+          String(ageMs),
+        ]);
+      },
     });
   } finally {
     try {

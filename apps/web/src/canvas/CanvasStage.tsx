@@ -114,6 +114,7 @@ interface CanvasStageProps {
   objectLimit: number;
   canEdit: boolean;
   canDelete: boolean;
+  canSelectText: boolean;
   selectedArrowId: string | undefined;
   onDuplicate(ids: ReadonlySet<string>): void;
   reactions: ReactionDirectory;
@@ -156,6 +157,7 @@ export function CanvasStage({
   objectLimit,
   canEdit,
   canDelete,
+  canSelectText,
   selectedArrowId,
   onDuplicate,
   reactions,
@@ -357,7 +359,7 @@ export function CanvasStage({
       if (event.altKey) return;
       const key = event.key.toLowerCase();
       if (event.ctrlKey || event.metaKey) {
-        if (key === "a") {
+        if (key === "a" && !canSelectText) {
           event.preventDefault();
           ui.setState({
             tool: "select",
@@ -420,7 +422,16 @@ export function CanvasStage({
       window.removeEventListener("keyup", releaseSpace);
       window.removeEventListener("blur", clearSpace);
     };
-  }, [canDelete, canEdit, doc, onDuplicate, selectableIds, ui, undo]);
+  }, [
+    canDelete,
+    canEdit,
+    canSelectText,
+    doc,
+    onDuplicate,
+    selectableIds,
+    ui,
+    undo,
+  ]);
 
   function onStagePress(event: PointerEvent<HTMLDivElement>): void {
     const viewport = viewportRef.current;
@@ -960,7 +971,7 @@ export function CanvasStage({
         ref={stageRef}
         role="region"
         aria-label="白板画布"
-        className={`canvas-viewport tool-${tool}`}
+        className={`canvas-viewport tool-${tool}${canSelectText ? " can-select-text" : ""}`}
         onPointerDown={onStagePress}
         onPointerMove={onMove}
         onPointerLeave={() => presence?.setCursor(undefined)}

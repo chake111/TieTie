@@ -274,6 +274,8 @@ export function RoomPage({
   const deletable = Boolean(
     status?.hasLoadedSnapshot && status.state !== "REJECTED",
   );
+  const canSelectText =
+    status?.issue === "ROOM_NOT_FOUND" && status.hasLoadedSnapshot;
   const reactTo = useCallback(
     (id: string, emoji: ReactionEmoji) => {
       if (editable && clientRef.current) {
@@ -399,6 +401,7 @@ export function RoomPage({
           objectLimit={objectLimit}
           canEdit={editable}
           canDelete={deletable}
+          canSelectText={canSelectText}
           selectedArrowId={arrow?.id}
           onDuplicate={duplicate}
           reactions={reactions}
@@ -415,6 +418,7 @@ export function RoomPage({
         status={status}
         onRetry={() => clientRef.current?.retry()}
         onRecheckStorage={() => clientRef.current?.recheckStorage()}
+        navigate={navigate}
       />
       {room && status?.hasLoadedSnapshot && (
         <BottomToolbar
