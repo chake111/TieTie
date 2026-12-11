@@ -292,14 +292,16 @@ export function moveObjects(
   doc: Y.Doc,
   undo: UndoController,
   positions: ReadonlyMap<string, Point>,
+  original: ReadonlyMap<string, Point>,
 ): void {
   const { elements, strokes, comments } = getRoomRoots(doc);
   undo.performCanvasAction(() => {
     for (const [id, { x, y }] of positions) {
       const object = elements.get(id) ?? strokes.get(id) ?? comments.get(id);
-      if (!object) continue;
-      if (object.get("x") !== x) object.set("x", x);
-      if (object.get("y") !== y) object.set("y", y);
+      const start = original.get(id);
+      if (!object || !start) continue;
+      if (x !== start.x && object.get("x") !== x) object.set("x", x);
+      if (y !== start.y && object.get("y") !== y) object.set("y", y);
     }
   });
 }
