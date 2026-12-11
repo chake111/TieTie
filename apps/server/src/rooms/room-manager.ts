@@ -27,6 +27,7 @@ interface ManagedRoom extends ActiveRoom {
   readonly connections: Set<object>;
   readonly persistence: RoomPersistence;
   fullStorageBytes: number | undefined;
+  encodedBytes: number;
   cancelIdle: (() => void) | undefined;
   compactionPending: boolean;
 }
@@ -40,14 +41,17 @@ type ConnectResult =
         | typeof ErrorCode.ROOM_FULL
         | typeof ErrorCode.IP_ROOM_CONN_LIMIT
         | typeof ErrorCode.IP_GLOBAL_CONN_LIMIT
+        | typeof ErrorCode.SERVER_BUSY
         | typeof ErrorCode.SERVER_SHUTDOWN;
     };
 
 type WriteError =
   | typeof ErrorCode.ROOM_NOT_FOUND
   | typeof ErrorCode.SERVER_SHUTDOWN
+  | typeof ErrorCode.SERVER_BUSY
   | typeof ErrorCode.PROTOCOL_ERROR
-  | typeof ErrorCode.ROOM_STORAGE_FULL;
+  | typeof ErrorCode.ROOM_STORAGE_FULL
+  | typeof ErrorCode.STORAGE_CAPACITY_EXCEEDED;
 
 export interface RoomDescription {
   roomId: string;
@@ -60,12 +64,15 @@ export interface RoomDescription {
 
 export class RoomManager {
   readonly #rooms = new Map<string, ManagedRoom>();
+  readonly #idleRooms = new Set<ManagedRoom>();
   readonly #connectionIps = new WeakMap<object, string>();
   readonly #ipConnections = new Map<string, number>();
   readonly #store: SqliteRoomStore;
   readonly #config: ReturnType<typeof readConfig>;
   readonly #clock: Clock;
   readonly #onStorageError: (roomId: string) => void;
+  #cancelReclaim: (() => void) | undefined;
+  #siteBlocked = false;
   #stopping = false;
 
   constructor(
@@ -73,6 +80,7 @@ export class RoomManager {
     config: ReturnType<typeof readConfig>,
     clock: Clock,
     onStorageError: (roomId: string) => void,
+    private readonly onSiteStorageChange = () => {},
   ) {
     this.#store = store;
     this.#config = config;
@@ -86,6 +94,20 @@ export class RoomManager {
 
   get stopping(): boolean {
     return this.#stopping;
+  }
+
+  get siteStorageFull(): boolean {
+    return (
+      this.#siteBlocked || this.#usedDiskBytes() >= this.#config.maxStorageBytes
+    );
+  }
+
+  canCreateRoom(): boolean {
+    return (
+      !this.#cancelReclaim &&
+      this.#store.countRooms() < this.#config.maxTotalRooms &&
+      this.#usedDiskBytes() < this.#config.maxStorageBytes
+    );
   }
 
   createRoom(): RoomMetadata {
@@ -107,14 +129,15 @@ export class RoomManager {
       createdAt: metadata.createdAt,
       activeConnections: room?.connections.size ?? 0,
       storageBytes: room?.fullStorageBytes ?? metadata.storageBytes,
-      isStorageFull: metadata.isFull,
+      isStorageFull: metadata.isFull || this.siteStorageFull,
     };
   }
 
   connect(id: string, connection: object, ipKey = "unknown"): ConnectResult {
     if (this.#stopping) return { ok: false, code: ErrorCode.SERVER_SHUTDOWN };
     const current = this.#rooms.get(id);
-    if (!this.#availableMetadata(id, current)) {
+    const metadata = this.#availableMetadata(id, current);
+    if (!metadata) {
       return { ok: false, code: ErrorCode.ROOM_NOT_FOUND };
     }
     if (current?.connections.has(connection))
@@ -143,10 +166,13 @@ export class RoomManager {
       this.#store.markConnected(id, this.#clock.now());
       current.cancelIdle?.();
       current.cancelIdle = undefined;
+      this.#idleRooms.delete(current);
       this.#addConnection(current, connection, ipKey);
       return { ok: true, room: current };
     }
 
+    if (!this.#fitMemory(undefined, metadata.storageBytes))
+      return { ok: false, code: ErrorCode.SERVER_BUSY };
     const saved = this.#store.readRoom(id);
     if (!saved) return { ok: false, code: ErrorCode.ROOM_NOT_FOUND };
     const room = this.#load(saved);
@@ -183,10 +209,12 @@ export class RoomManager {
     current.persistence.touch();
     this.#collectGarbage(current);
     try {
-      this.#compact(current);
+      if (!this.siteStorageFull || current.persistence.pendingBytes > 0)
+        this.#compact(current);
     } catch {
       this.#onStorageError(current.id);
     }
+    this.#idleRooms.add(current);
     this.#scheduleIdle(current);
   }
 
@@ -195,6 +223,15 @@ export class RoomManager {
     const current = this.#rooms.get(room.id);
     if (current !== room || current.connections.size === 0)
       return ErrorCode.ROOM_NOT_FOUND;
+    if (
+      !this.#fitMemory(
+        current,
+        current.encodedBytes,
+        current.encodedBytes + update.byteLength,
+      )
+    ) {
+      return ErrorCode.SERVER_BUSY;
+    }
 
     const candidate = new Y.Doc({ gc: true });
     const before = Y.encodeStateAsUpdate(current.doc);
@@ -223,19 +260,47 @@ export class RoomManager {
         Buffer.from(Y.encodeStateVector(current.doc)).equals(
           Y.encodeStateVector(candidate),
         );
+      const diskBytes = this.#store.diskBytes();
+      const pendingBytes = this.#pendingBytes();
+      const siteLimited =
+        this.#siteBlocked ||
+        diskBytes +
+          pendingBytes +
+          this.#config.walReserveBytes +
+          update.byteLength >=
+          this.#config.maxStorageBytes;
+      const compact =
+        siteLimited ||
+        full ||
+        current.persistence.estimatedBytes + update.byteLength >= compactAt;
+      if (
+        (siteLimited && !deletion) ||
+        (compact &&
+          diskBytes +
+            pendingBytes -
+            current.persistence.pendingBytes +
+            this.#store.snapshotRewriteBytes(
+              current.persistence.storedBytes,
+              snapshot.byteLength,
+            ) >
+            this.#config.maxStorageBytes)
+      ) {
+        this.#siteBlocked = true;
+        return ErrorCode.STORAGE_CAPACITY_EXCEEDED;
+      }
       if (full ? !deletion : snapshot.byteLength > limit) {
         if (!full) {
-          this.#store.markFull(current.id);
+          this.#store.setFull(current.id, true);
           current.fullStorageBytes = before.byteLength;
         }
         return ErrorCode.ROOM_STORAGE_FULL;
       }
+      if (!this.#fitMemory(current, snapshot.byteLength))
+        return ErrorCode.SERVER_BUSY;
 
-      if (
-        full ||
-        current.persistence.estimatedBytes + update.byteLength >= compactAt
-      ) {
-        const stillFull = full && snapshot.byteLength >= this.#writableBytes;
+      if (compact) {
+        const stillFull =
+          full && (siteLimited || snapshot.byteLength >= this.#writableBytes);
         current.persistence.touch();
         current.persistence.compact(candidate, snapshot, stillFull);
         current.fullStorageBytes = stillFull ? snapshot.byteLength : undefined;
@@ -243,6 +308,11 @@ export class RoomManager {
       } else {
         Y.applyUpdate(current.doc, update);
         current.persistence.enqueue(update);
+      }
+      current.encodedBytes = snapshot.byteLength;
+      if (siteLimited) {
+        this.#siteBlocked = true;
+        this.#scheduleReclaim(current.id, 0);
       }
       return undefined;
     } finally {
@@ -252,7 +322,16 @@ export class RoomManager {
 
   recheckStorage(room: ActiveRoom): void {
     const current = this.#rooms.get(room.id);
-    if (current !== room || current.fullStorageBytes === undefined) return;
+    if (current !== room) return;
+    if (
+      this.#siteBlocked &&
+      !this.#cancelReclaim &&
+      this.#usedDiskBytes() < this.#config.maxStorageBytes
+    ) {
+      this.#siteBlocked = false;
+      this.onSiteStorageChange();
+    }
+    if (current.fullStorageBytes === undefined || this.siteStorageFull) return;
     const snapshot = Y.encodeStateAsUpdate(current.doc);
     if (snapshot.byteLength < this.#writableBytes) {
       current.persistence.compact(current.doc, snapshot, false);
@@ -266,9 +345,97 @@ export class RoomManager {
     return Math.floor(this.#config.instance.maxRoomStorageBytes * (3.8 / 4));
   }
 
+  #pendingBytes(): number {
+    let bytes = 0;
+    for (const room of this.#rooms.values())
+      bytes += room.persistence.pendingBytes;
+    return bytes;
+  }
+
+  #usedDiskBytes(): number {
+    return (
+      this.#store.diskBytes() +
+      this.#pendingBytes() +
+      this.#config.walReserveBytes
+    );
+  }
+
+  #scheduleReclaim(roomId: string, delayMs: number): void {
+    if (this.#stopping || this.#cancelReclaim) return;
+    this.#cancelReclaim = this.#clock.setTimeout(() => {
+      this.#cancelReclaim = undefined;
+      try {
+        if (
+          !this.#store.reclaim(
+            this.#config.maxStorageBytes - this.#pendingBytes(),
+          ) ||
+          (this.#usedDiskBytes() >= this.#config.maxStorageBytes &&
+            this.#store.hasFreePages)
+        ) {
+          this.#scheduleReclaim(roomId, 1000);
+          return;
+        }
+        if (this.#usedDiskBytes() >= this.#config.maxStorageBytes) return;
+        for (const room of this.#rooms.values()) {
+          if (
+            room.fullStorageBytes !== undefined &&
+            room.fullStorageBytes < this.#writableBytes
+          ) {
+            this.#store.setFull(room.id, false);
+            room.fullStorageBytes = undefined;
+          }
+        }
+        this.#siteBlocked = false;
+        this.onSiteStorageChange();
+      } catch {
+        this.#onStorageError(roomId);
+        this.#scheduleReclaim(roomId, 1000);
+      }
+    }, delayMs);
+  }
+
+  #fitMemory(
+    room: ManagedRoom | undefined,
+    bytes: number,
+    shadowBytes = 0,
+  ): boolean {
+    if (this.#withinMemory(room, bytes, shadowBytes)) return true;
+    for (const idle of this.#idleRooms) {
+      try {
+        idle.cancelIdle?.();
+        idle.cancelIdle = undefined;
+        this.#retire(idle);
+      } catch {
+        this.#onStorageError(idle.id);
+        this.#scheduleIdle(idle);
+      }
+      if (this.#withinMemory(room, bytes, shadowBytes)) return true;
+    }
+    return false;
+  }
+
+  #withinMemory(
+    room: ManagedRoom | undefined,
+    bytes: number,
+    shadowBytes: number,
+  ): boolean {
+    const count = this.#rooms.size + (room ? 0 : 1);
+    if (count > this.#config.maxActiveRoomsInMemory) return false;
+    let residentBytes = bytes;
+    let largest = Math.max(bytes, shadowBytes);
+    for (const other of this.#rooms.values()) {
+      if (other === room) continue;
+      residentBytes += other.encodedBytes;
+      largest = Math.max(largest, other.encodedBytes);
+    }
+    return residentBytes + largest <= this.#config.maxActiveRoomsBytes;
+  }
+
   beginShutdown(): void {
     if (this.#stopping) return;
     this.#stopping = true;
+    this.#cancelReclaim?.();
+    this.#cancelReclaim = undefined;
     for (const room of this.#rooms.values()) {
       room.cancelIdle?.();
       room.cancelIdle = undefined;
@@ -320,13 +487,13 @@ export class RoomManager {
       doc.destroy();
       throw new Error("Persisted room has incomplete state");
     }
+    const encodedBytes = Y.encodeStateAsUpdate(doc).byteLength;
     return {
       id: saved.id,
       doc,
       connections: new Set(),
-      fullStorageBytes: saved.isFull
-        ? Y.encodeStateAsUpdate(doc).byteLength
-        : undefined,
+      fullStorageBytes: saved.isFull ? encodedBytes : undefined,
+      encodedBytes,
       persistence: new RoomPersistence(this.#store, saved, doc, {
         clock: this.#clock,
         flushDebounceMs: this.#config.flushDebounceMs,
@@ -345,6 +512,9 @@ export class RoomManager {
     );
     if (arrowsRemoved || reactionsRemoved) {
       room.persistence.enqueue(Y.encodeStateAsUpdate(room.doc, vector));
+      room.encodedBytes = Y.encodeStateAsUpdate(room.doc).byteLength;
+      if (room.fullStorageBytes !== undefined)
+        room.fullStorageBytes = room.encodedBytes;
     }
   }
 
@@ -378,5 +548,6 @@ export class RoomManager {
     room.connections.clear();
     room.doc.destroy();
     this.#rooms.delete(room.id);
+    this.#idleRooms.delete(room);
   }
 }

@@ -10,6 +10,7 @@ services:
         required: false
     environment:
       TIETIE_DATA_VOLUME: /data
+      NODE_OPTIONS: "--max-old-space-size=1536"
       PORT: ${PORT:-3000}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
     volumes:

@@ -50,7 +50,15 @@ export class RoomPersistence {
   }
 
   get estimatedBytes(): number {
-    return this.#snapshotBytes + this.#updateBytes + this.#pendingBytes;
+    return this.storedBytes + this.pendingBytes;
+  }
+
+  get storedBytes(): number {
+    return this.#snapshotBytes + this.#updateBytes;
+  }
+
+  get pendingBytes(): number {
+    return this.#pendingBytes;
   }
 
   enqueue(update: Uint8Array): void {

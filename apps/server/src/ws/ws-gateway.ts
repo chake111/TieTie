@@ -98,6 +98,7 @@ export class WsGateway {
   readonly #sessions = new Map<object, Session>();
   #nextId = 0;
   #transferId = 0;
+  #siteStorageAnnounced = false;
   #closing: Promise<void> | undefined;
 
   constructor(
@@ -135,6 +136,16 @@ export class WsGateway {
       });
     });
     return this.#closing;
+  }
+
+  publishSiteStorage(): boolean {
+    const full = this.rooms.siteStorageFull;
+    if (this.#siteStorageAnnounced === full) return false;
+    this.#siteStorageAnnounced = full;
+    for (const session of this.#sessions.values()) {
+      this.#sendBinary(session, this.#storageFrame(session, full));
+    }
+    return true;
   }
 
   #upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
@@ -217,6 +228,8 @@ export class WsGateway {
         session,
         encoding.encode((encoder) => sync.writeSyncStep1(encoder, room.doc)),
       );
+      if (!this.publishSiteStorage() && this.rooms.siteStorageFull)
+        this.#sendBinary(session, this.#storageFrame(session, true));
       for (const other of this.#peers(session)) {
         if (other.presence?.frame)
           this.#sendBinary(session, other.presence.frame);
@@ -298,6 +311,7 @@ export class WsGateway {
           this.#closeStorageError(session);
           return;
         }
+        this.publishSiteStorage();
         this.#publishStorage(
           session,
           wasFull && session.room.fullStorageBytes === undefined,
@@ -323,6 +337,9 @@ export class WsGateway {
       if (code === ErrorCode.ROOM_STORAGE_FULL) {
         this.#publishStorage(session, !wasFull);
       }
+      if (code === ErrorCode.STORAGE_CAPACITY_EXCEEDED) {
+        if (!this.publishSiteStorage()) this.#publishStorage(session, false);
+      }
       // eslint-disable-next-line security/detect-object-injection -- the room manager returns a closed set of error codes.
       this.#closeSession(session, WsCloseCode[code], code);
       return;
@@ -344,17 +361,22 @@ export class WsGateway {
   }
 
   #publishStorage(session: Session, broadcast: boolean): void {
-    const storageBytes = session.room.fullStorageBytes;
-    const status = encodeFrame({
-      type: FrameType.CTRL,
-      message:
-        storageBytes === undefined
-          ? { type: "ROOM_WRITABLE" }
-          : { type: "ROOM_STORAGE_FULL", storageBytes },
-    });
+    const status = this.#storageFrame(session, this.rooms.siteStorageFull);
     if (broadcast)
       for (const peer of this.#peers(session)) this.#sendBinary(peer, status);
     this.#sendBinary(session, status);
+  }
+
+  #storageFrame(session: Session, siteFull: boolean): Uint8Array {
+    const storageBytes = session.room.fullStorageBytes;
+    return encodeFrame({
+      type: FrameType.CTRL,
+      message: siteFull
+        ? { type: "STORAGE_CAPACITY_EXCEEDED" }
+        : storageBytes === undefined
+          ? { type: "ROOM_WRITABLE" }
+          : { type: "ROOM_STORAGE_FULL", storageBytes },
+    });
   }
 
   #onAwareness(session: Session, payload: Uint8Array): boolean {

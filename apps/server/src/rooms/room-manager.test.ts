@@ -22,6 +22,114 @@ function replicaOf(doc: Y.Doc) {
   return replica;
 }
 
+it("evicts the oldest idle document for room count and keeps all online rooms", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tietie-lru-"));
+  const db = openStore(directory);
+  const store = new SqliteRoomStore(db);
+  const manager = new RoomManager(
+    store,
+    readConfig({ MAX_ACTIVE_ROOMS_IN_MEMORY: "2" }),
+    systemClock,
+    vi.fn(),
+  );
+  try {
+    const [a, b, c, d] = Array.from({ length: 4 }, () => store.createRoom());
+    const aSocket = {};
+    const bSocket = {};
+    const first = manager.connect(a!.id, aSocket);
+    const second = manager.connect(b!.id, bSocket);
+    if (!first.ok || !second.ok) throw new Error("Expected two online rooms");
+    expect(manager.connect(c!.id, {})).toEqual({
+      ok: false,
+      code: ErrorCode.SERVER_BUSY,
+    });
+    const droppedFirst = vi.fn();
+    const droppedSecond = vi.fn();
+    first.room.doc.on("destroy", droppedFirst);
+    second.room.doc.on("destroy", droppedSecond);
+    manager.disconnect(first.room, aSocket);
+    manager.disconnect(second.room, bSocket);
+    const third = manager.connect(c!.id, {});
+    expect(third.ok).toBe(true);
+    expect(droppedFirst).toHaveBeenCalledOnce();
+    expect(droppedSecond).not.toHaveBeenCalled();
+    expect(manager.connect(b!.id, bSocket)).toEqual({
+      ok: true,
+      room: second.room,
+    });
+    expect(manager.connect(d!.id, {})).toEqual({
+      ok: false,
+      code: ErrorCode.SERVER_BUSY,
+    });
+    expect(store.getRoomMetadata(a!.id)).toBeDefined();
+    expect(manager.activeRooms).toBe(2);
+  } finally {
+    manager.close();
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("reserves the largest room's shadow bytes when growing a different room", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tietie-memory-"));
+  const db = openStore(directory);
+  const store = new SqliteRoomStore(db);
+  const manager = new RoomManager(
+    store,
+    readConfig({ MAX_ACTIVE_ROOMS_BYTES_MB: "1" }),
+    systemClock,
+    vi.fn(),
+  );
+  try {
+    const a = store.createRoom();
+    const b = store.createRoom();
+    const aSocket = {};
+    const first = manager.connect(a.id, aSocket);
+    const second = manager.connect(b.id, {});
+    if (!first.ok || !second.ok) throw new Error("Expected two online rooms");
+    function add(doc: Y.Doc, id: string, size: number): Uint8Array {
+      const draft = replicaOf(doc);
+      try {
+        return makeUpdate(draft, () =>
+          getRoomRoots(draft).elements.set(
+            id,
+            new Y.Map<unknown>([
+              ["type", "sticky"],
+              ["text", new Y.Text("a".repeat(size))],
+            ]),
+          ),
+        );
+      } finally {
+        draft.destroy();
+      }
+    }
+    expect(
+      manager.applyUpdate(first.room, add(first.room.doc, "first", 400_000)),
+    ).toBeUndefined();
+    expect(
+      manager.applyUpdate(second.room, add(second.room.doc, "second", 200_000)),
+    ).toBeUndefined();
+
+    const growth = add(second.room.doc, "growth", 82_000);
+    const before = Y.encodeStateAsUpdate(second.room.doc);
+    expect(manager.applyUpdate(second.room, growth)).toBe(
+      ErrorCode.SERVER_BUSY,
+    );
+    expect(Y.encodeStateAsUpdate(second.room.doc)).toEqual(before);
+
+    const dropped = vi.fn();
+    first.room.doc.on("destroy", dropped);
+    manager.disconnect(first.room, aSocket);
+    expect(manager.applyUpdate(second.room, growth)).toBeUndefined();
+    expect(dropped).toHaveBeenCalledOnce();
+    expect(getRoomRoots(second.room.doc).elements.has("growth")).toBe(true);
+  } finally {
+    manager.close();
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it("rejects missing structs and missing delete dependencies without changing the room or its existing queue", () => {
   const directory = mkdtempSync(join(tmpdir(), "tietie-reject-"));
   const db = openStore(directory);

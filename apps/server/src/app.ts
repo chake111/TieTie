@@ -24,13 +24,19 @@ export function createApp(
     logController: new LogController({ disableRequestLogging: true }),
   });
   const store = new SqliteRoomStore(db, clock);
-  const rooms = new RoomManager(store, config, clock, (roomId) => {
-    app.log.error({
-      event: "room_storage_failed",
-      roomHash: hashRoomIdForLog(roomId),
-      code: "SQLITE_WRITE_FAILED",
-    });
-  });
+  const rooms = new RoomManager(
+    store,
+    config,
+    clock,
+    (roomId) => {
+      app.log.error({
+        event: "room_storage_failed",
+        roomHash: hashRoomIdForLog(roomId),
+        code: "SQLITE_WRITE_FAILED",
+      });
+    },
+    () => gateway.publishSiteStorage(),
+  );
   const ipKey = createIpKey(config.trustedProxyCidrs);
   const limits = new RateLimits(config, clock);
   const gateway = new WsGateway(

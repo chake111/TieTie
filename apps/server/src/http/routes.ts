@@ -46,6 +46,10 @@ export function registerRoutes(
       ipKey(request.raw.socket.remoteAddress, request.headers["x-real-ip"]),
     );
     if (delay > 0) return limitResponse(reply, delay);
+    if (!rooms.canCreateRoom())
+      return reply
+        .code(503)
+        .send({ code: ErrorCode.STORAGE_CAPACITY_EXCEEDED });
     const { id, title, createdAt } = rooms.createRoom();
     request.log.info({
       event: "room_created",

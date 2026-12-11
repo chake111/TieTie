@@ -23,6 +23,14 @@ export function CreateRoomButton({
         method: "POST",
         signal: request.signal,
       });
+      if (response.status === 503) {
+        const failure: { code?: string } = await response.json();
+        if (failure.code === "STORAGE_CAPACITY_EXCEEDED") {
+          if (!request.signal.aborted)
+            setError("服务存储已满，暂时无法新建白板。");
+          return;
+        }
+      }
       if (!response.ok) throw new Error("Room creation failed");
       const room: unknown = await response.json();
       if (

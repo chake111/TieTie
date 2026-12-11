@@ -19,7 +19,7 @@ function statusNotice(status: SyncStatus): string | undefined {
     case "SERVER_BUSY":
       return "服务繁忙。未同步的改动仍保存在此页面。";
     case "STORAGE_CAPACITY_EXCEEDED":
-      return "服务存储空间已满。";
+      return "服务存储空间已满。可删除部分内容释放空间。";
     case "NETWORK_INTERRUPTED":
     case "SERVER_SHUTDOWN":
       return status.hasUnsyncedChanges

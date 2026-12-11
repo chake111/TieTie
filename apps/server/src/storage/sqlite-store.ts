@@ -76,7 +76,8 @@ export class SqliteRoomStore {
   readonly #insertRoom;
   readonly #findMetadata;
   readonly #markConnected;
-  readonly #markFull;
+  readonly #setFull;
+  readonly #countRooms;
   readonly #readRoom;
   readonly #appendUpdate;
   readonly #replaceSnapshot;
@@ -97,9 +98,12 @@ export class SqliteRoomStore {
       UPDATE rooms SET has_connected = 1, last_active_at = MAX(last_active_at, ?)
       WHERE id = ?
     `);
-    this.#markFull = db.prepare<[string]>(
-      "UPDATE rooms SET is_full = 1 WHERE id = ?",
+    this.#setFull = db.prepare<[number, string]>(
+      "UPDATE rooms SET is_full = ? WHERE id = ?",
     );
+    this.#countRooms = db
+      .prepare<[], number>("SELECT count(*) FROM rooms")
+      .pluck();
     const findSnapshot = db.prepare<[string], SnapshotRow>(
       `SELECT ${ROOM_COLUMNS}, snapshot FROM rooms WHERE id = ?`,
     );
@@ -200,9 +204,13 @@ export class SqliteRoomStore {
     return this.#readRoom(id);
   }
 
-  markFull(id: string): void {
-    if (this.#markFull.run(id).changes !== 1)
+  setFull(id: string, isFull: boolean): void {
+    if (this.#setFull.run(Number(isFull), id).changes !== 1)
       throw new Error("Room is missing");
+  }
+
+  countRooms(): number {
+    return this.#countRooms.get() ?? 0;
   }
 
   appendUpdate(
@@ -233,6 +241,41 @@ export class SqliteRoomStore {
 
   checkpoint(): boolean {
     return checkpointDatabase(this.#db);
+  }
+
+  snapshotRewriteBytes(previousBytes: number, snapshotBytes: number): number {
+    const pageSize = Number(this.#db.pragma("page_size", { simple: true }));
+    const oldPages = Math.ceil(previousBytes / (pageSize - 32));
+    const newPages = Math.ceil(snapshotBytes / (pageSize - 32));
+    // Budget for dirty old/new overflow pages, table/index metadata, and both files.
+    return (oldPages + newPages + 16) * (2 * pageSize + 24);
+  }
+
+  reclaim(maxDiskBytes: number): boolean {
+    const busyTimeout = Number(
+      this.#db.pragma("busy_timeout", { simple: true }),
+    );
+    this.#db.pragma("busy_timeout = 0");
+    try {
+      if (!this.checkpoint()) return false;
+      if (!this.hasFreePages) return true;
+      const pageSize = Number(this.#db.pragma("page_size", { simple: true }));
+      const available = maxDiskBytes - this.diskBytes();
+      // Moving a page can also dirty its parent, pointer map and freelist pages.
+      const pages = Math.min(
+        256,
+        Math.floor(available / (6 * (pageSize + 24))),
+      );
+      if (pages <= 0) return false;
+      this.#db.pragma(`incremental_vacuum(${pages})`);
+      return this.checkpoint();
+    } finally {
+      this.#db.pragma(`busy_timeout = ${busyTimeout}`);
+    }
+  }
+
+  get hasFreePages(): boolean {
+    return Number(this.#db.pragma("freelist_count", { simple: true })) > 0;
   }
 
   diskBytes(): number {

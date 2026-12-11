@@ -296,6 +296,12 @@ it.each([
     expect(client.doc).toBe(original);
     expect(sockets).toHaveLength(2);
     expect(blockedUnload()).toBe(true);
+    socket().open();
+    socket().ready();
+    expect(syncSequences(socket())).toEqual([0, 1]);
+    socket().ack(1);
+    expect(getRoomRoots(client.doc).elements.has("offline")).toBe(true);
+    expect(blockedUnload()).toBe(false);
   }
 });
 
@@ -361,4 +367,42 @@ it("returns to the authoritative document if a queued offline batch exceeds the 
   expect(client.doc.clientID).not.toBe(dirty.clientID);
   expect(blockedUnload()).toBe(false);
   expect(getRoomRoots(client.doc).elements.size).toBe(0);
+});
+
+it("recovers from site storage pressure and exits protection on ROOM_WRITABLE", () => {
+  const { client, socket, sockets, onRecovery } = fixture();
+  client.start();
+  socket().open();
+  socket().ready();
+  addNote(client.doc, "unsaved");
+  socket().receive({
+    type: FrameType.CTRL,
+    message: { type: "STORAGE_CAPACITY_EXCEEDED" },
+  });
+  expect(client.status.isStorageFull).toBe(true);
+  socket().serverClose(4413, "STORAGE_CAPACITY_EXCEEDED");
+  expect(sockets).toHaveLength(2);
+  expect(onRecovery).toHaveBeenCalledWith(
+    "STORAGE_CAPACITY_EXCEEDED",
+    client.doc,
+  );
+  expect(getRoomRoots(client.doc).elements.has("unsaved")).toBe(false);
+  expect(blockedUnload()).toBe(false);
+
+  socket().open();
+  socket().ready(1, true);
+  socket().receive({
+    type: FrameType.CTRL,
+    message: { type: "STORAGE_CAPACITY_EXCEEDED" },
+  });
+  client.recheckStorage();
+  expect(syncSequences(socket())).toEqual([0, 0]);
+  socket().receive({
+    type: FrameType.CTRL,
+    message: { type: "ROOM_WRITABLE" },
+  });
+  expect(client.status).toMatchObject({
+    issue: undefined,
+    isStorageFull: false,
+  });
 });

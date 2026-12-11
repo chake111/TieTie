@@ -297,11 +297,16 @@ export class SyncClient {
     switch (message.type) {
       case "ROOM_STORAGE_FULL":
         this.#isStorageFull = true;
+        if (this.#issue === ErrorCode.STORAGE_CAPACITY_EXCEEDED)
+          this.#issue = undefined;
         break;
       case "ROOM_WRITABLE":
         this.#isStorageFull = false;
+        if (this.#issue === ErrorCode.STORAGE_CAPACITY_EXCEEDED)
+          this.#issue = undefined;
         break;
       case "STORAGE_CAPACITY_EXCEEDED":
+        this.#isStorageFull = true;
         this.#issue = ErrorCode.STORAGE_CAPACITY_EXCEEDED;
         break;
       case "SESSION_READY":

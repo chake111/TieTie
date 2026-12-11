@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import pino from "pino";
@@ -24,7 +25,7 @@ import { systemClock, type Clock } from "../clock.js";
 import { readConfig } from "../config.js";
 import type { RoomManager } from "../rooms/room-manager.js";
 import { openStore } from "../storage.js";
-import { SqliteRoomStore } from "../storage/sqlite-store.js";
+import { restoreRoomDoc, SqliteRoomStore } from "../storage/sqlite-store.js";
 
 const ORIGIN = "https://board.example.org";
 const cleanups: (() => Promise<void>)[] = [];
@@ -37,9 +38,10 @@ async function fixture(clock: Clock = systemClock) {
   const directory = mkdtempSync(join(tmpdir(), "tietie-ws-"));
   const db = openStore(directory);
   const store = new SqliteRoomStore(db, clock);
+  const config = readConfig({ PUBLIC_ORIGIN: ORIGIN });
   let logs = "";
   const app = createApp(
-    readConfig({ PUBLIC_ORIGIN: ORIGIN }),
+    config,
     db,
     pino(
       {},
@@ -88,7 +90,16 @@ async function fixture(clock: Clock = systemClock) {
     expect(response.statusCode).toBe(201);
     return response.json<{ roomId: string }>().roomId;
   }
-  return { app, db, store, connect, roomId, logs: () => logs };
+  return {
+    app,
+    config,
+    db,
+    directory,
+    store,
+    connect,
+    roomId,
+    logs: () => logs,
+  };
 }
 
 type Peer = ReturnType<Awaited<ReturnType<typeof fixture>>["connect"]>;
@@ -146,6 +157,232 @@ function applySyncFrame(doc: Y.Doc, frame: SyncFrame) {
     null,
   );
 }
+
+it("rejects new rooms at the total room limit and keeps the existing room", async () => {
+  const { app, config, connect, roomId, store } = await fixture();
+  config.maxTotalRooms = 1;
+  const id = await roomId();
+  const denied = await app.inject({ method: "POST", url: "/api/rooms" });
+  expect(denied.statusCode).toBe(503);
+  expect(denied.json()).toEqual({ code: "STORAGE_CAPACITY_EXCEEDED" });
+  expect(store.getRoomMetadata(id)).toBeDefined();
+  await ready(connect(id));
+});
+
+it("returns 4503 until an idle document can be evicted for a new connection", async () => {
+  const { app, config, connect, roomId, store } = await fixture();
+  config.maxActiveRoomsInMemory = 1;
+  const originalId = await roomId();
+  const nextId = await roomId();
+  const original = connect(originalId);
+  await ready(original);
+  expect(await connect(nextId).closed).toEqual({
+    code: 4503,
+    reason: "SERVER_BUSY",
+  });
+  expect((await app.inject("/readyz")).json()).toMatchObject({
+    activeRooms: 1,
+  });
+  original.socket.close();
+  await original.closed;
+  await ready(connect(nextId));
+  expect((await app.inject("/readyz")).json()).toMatchObject({
+    activeRooms: 1,
+  });
+  expect(store.getRoomMetadata(originalId)?.hasConnected).toBe(true);
+});
+
+it.each([
+  "reserve exhausted",
+  "transaction rolled back",
+  "checkpoint busy",
+  "reclaimed",
+])(
+  "handles a site-limited deletion with %s",
+  async (scenario) => {
+    const { app, config, db, directory, connect, roomId, store } =
+      await fixture();
+    config.flushDebounceMs = 20_000;
+    config.flushMaxWaitMs = 20_000;
+    const id = await roomId();
+    const initial = store.readRoom(id);
+    if (!initial) throw new Error("Expected room metadata");
+    const doc = restoreRoomDoc(initial);
+    let reader: Database.Database | undefined;
+    const elements = getRoomRoots(doc).elements;
+    const put = (key: string, size: number) =>
+      elements.set(
+        key,
+        new Y.Map<unknown>([
+          ["type", "sticky"],
+          ["text", new Y.Text("x".repeat(size))],
+        ]),
+      );
+    const send = (peer: Peer, update: Uint8Array, seq: number) =>
+      sendSync(
+        peer,
+        encoding.encode((encoder) => sync.writeUpdate(encoder, update)),
+        seq,
+      );
+    const ack = (ackedSeq: number) =>
+      expect.objectContaining({ type: FrameType.SYNC_ACK, ackedSeq });
+    const full = {
+      type: FrameType.CTRL,
+      message: { type: "STORAGE_CAPACITY_EXCEEDED" },
+    };
+    try {
+      put("big", 240_000);
+      store.replaceSnapshot(
+        id,
+        Y.encodeStateAsUpdate(doc),
+        { title: initial.title, objectCount: 1 },
+        initial.lastActiveAt,
+      );
+      const writer = connect(id);
+      const observer = connect(id);
+      await Promise.all([ready(writer), ready(observer)]);
+      let vector = Y.encodeStateVector(doc);
+      put("pending", 128);
+      send(writer, Y.encodeStateAsUpdate(doc, vector), 1);
+      await vi.waitFor(() => expect(writer.frames).toContainEqual(ack(1)));
+      await vi.waitFor(() =>
+        expect(readSyncFrames(observer.frames)).toHaveLength(2),
+      );
+      db.pragma("busy_timeout = 0");
+      expect(store.checkpoint()).toBe(true);
+      const used = store.diskBytes();
+      config.walReserveBytes = 1_048_576;
+      config.maxStorageBytes =
+        used +
+        (scenario === "reserve exhausted" ? 8_192 : config.walReserveBytes);
+      const denied = await app.inject({ method: "POST", url: "/api/rooms" });
+      expect(denied.statusCode).toBe(503);
+      expect(denied.json()).toEqual({ code: "STORAGE_CAPACITY_EXCEEDED" });
+
+      const growth = new Y.Doc();
+      try {
+        growth.getMap("extra").set("value", "more data");
+        send(writer, Y.encodeStateAsUpdate(growth), 2);
+      } finally {
+        growth.destroy();
+      }
+      expect(await writer.closed).toEqual({
+        code: 4413,
+        reason: "STORAGE_CAPACITY_EXCEEDED",
+      });
+      expect(writer.frames).toContainEqual(full);
+      expect(writer.frames).not.toContainEqual(ack(2));
+      expect(readSyncFrames(observer.frames)).toHaveLength(2);
+
+      const deleting = connect(id);
+      await ready(deleting);
+      const previous = store.readRoom(id);
+      if (scenario === "transaction rolled back") {
+        db.exec(`
+          CREATE TEMP TRIGGER reject_snapshot BEFORE UPDATE OF snapshot ON rooms
+          BEGIN SELECT RAISE(ABORT, 'test transaction rollback'); END
+        `);
+      }
+      if (scenario === "checkpoint busy") {
+        reader = new Database(db.name, { readonly: true });
+        reader.exec("BEGIN");
+        expect(reader.prepare("SELECT count(*) FROM rooms").pluck().get()).toBe(
+          1,
+        );
+      }
+      vector = Y.encodeStateVector(doc);
+      elements.delete("big");
+      send(deleting, Y.encodeStateAsUpdate(doc, vector), 1);
+
+      if (
+        scenario === "reserve exhausted" ||
+        scenario === "transaction rolled back"
+      ) {
+        expect((await deleting.closed)?.code).toBe(
+          scenario === "reserve exhausted" ? 4413 : 1011,
+        );
+        expect(deleting.frames).not.toContainEqual(ack(1));
+        expect(readSyncFrames(observer.frames)).toHaveLength(2);
+        expect(store.readRoom(id)).toEqual(previous);
+        const rooms = app.getDecorator<RoomManager>("roomManager");
+        expect(rooms.describeRoom(id)?.isStorageFull).toBe(true);
+        if (scenario === "transaction rolled back")
+          db.exec("DROP TRIGGER reject_snapshot");
+        await app.close();
+        const reopenedDb = openStore(directory);
+        try {
+          const persisted = new SqliteRoomStore(reopenedDb).readRoom(id);
+          if (!persisted) throw new Error("Expected retained room");
+          const reloaded = restoreRoomDoc(persisted);
+          try {
+            expect([...getRoomRoots(reloaded).elements.keys()].sort()).toEqual([
+              "big",
+              "pending",
+            ]);
+          } finally {
+            reloaded.destroy();
+          }
+        } finally {
+          reopenedDb.close();
+        }
+        return;
+      }
+
+      await vi.waitFor(() => expect(deleting.frames).toContainEqual(ack(1)));
+      await vi.waitFor(() =>
+        expect(readSyncFrames(observer.frames)).toHaveLength(3),
+      );
+      expect(store.readRoom(id)).toMatchObject({ objectCount: 1, updates: [] });
+      if (reader) {
+        const reply = await app.inject({ method: "POST", url: "/api/rooms" });
+        expect(reply.statusCode).toBe(503);
+        const blocked = connect(id);
+        await ready(blocked);
+        expect(blocked.frames[0]).toMatchObject({
+          message: { type: "SESSION_READY", isStorageFull: true },
+        });
+        reader.close();
+        reader = undefined;
+      }
+
+      await vi.waitFor(
+        () =>
+          expect(observer.frames).toContainEqual({
+            type: FrameType.CTRL,
+            message: { type: "ROOM_WRITABLE" },
+          }),
+        { timeout: 5_000 },
+      );
+      expect(store.diskBytes() + config.walReserveBytes).toBeLessThan(
+        config.maxStorageBytes,
+      );
+      vector = Y.encodeStateVector(doc);
+      put("resumed", 16);
+      send(deleting, Y.encodeStateAsUpdate(doc, vector), 2);
+      await vi.waitFor(() => expect(deleting.frames).toContainEqual(ack(2)));
+      await app.close();
+      const reopenedDb = openStore(directory);
+      try {
+        const persisted = new SqliteRoomStore(reopenedDb).readRoom(id);
+        if (!persisted) throw new Error("Expected retained room");
+        const reloaded = restoreRoomDoc(persisted);
+        try {
+          expect(Y.encodeStateAsUpdate(reloaded)).toEqual(
+            Y.encodeStateAsUpdate(doc),
+          );
+        } finally {
+          reloaded.destroy();
+        }
+      } finally {
+        reopenedDb.close();
+      }
+    } finally {
+      reader?.close();
+      doc.destroy();
+    }
+  },
+  15_000,
+);
 
 it.each([128, 4_192_000])(
   "preserves the authoritative snapshot on overflow with %i existing content bytes",
