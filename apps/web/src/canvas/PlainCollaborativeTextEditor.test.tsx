@@ -189,6 +189,49 @@ it("limits only the newly committed composition text by code point", () => {
   expect(onLimit).toHaveBeenCalledOnce();
 });
 
+it.each(["typing", "composition"])(
+  "replaces a selection without expanding over-limit merged text during %s",
+  (mode) => {
+    vi.useFakeTimers();
+    const suffix = "字".repeat(199);
+    const { controller, remoteEdit, text } = room("a" + suffix);
+    const { editor, onLimit } = openEditor(controller, 200);
+    if (mode === "composition") {
+      select(editor, 0, 1);
+      fireEvent.compositionStart(editor);
+      editor.textContent = "候选" + suffix;
+      fireEvent.input(editor, {
+        inputType: "insertCompositionText",
+        isComposing: true,
+      });
+      remoteEdit((value) => value.insert(value.length, "X"));
+      finishComposition(editor, "候选");
+    } else {
+      remoteEdit((value) => value.insert(value.length, "X"));
+      select(editor, 0, 1);
+      fireEvent(
+        editor,
+        new InputEvent("beforeinput", {
+          inputType: "insertText",
+          bubbles: true,
+          cancelable: true,
+          data: "候选",
+        }),
+      );
+      editor.textContent = "候选" + suffix + "X";
+      select(editor, 2);
+      fireEvent.input(editor, { inputType: "insertText" });
+    }
+    const expected = "候" + suffix + "X";
+    expect(text().toString()).toBe(expected);
+    expect(editor.textContent).toBe(expected);
+    expect(onLimit).toHaveBeenCalledOnce();
+    fireEvent.blur(editor);
+    expect(controller.undo()).toBe(true);
+    expect(text().toString()).toBe("a" + suffix + "X");
+  },
+);
+
 it("pastes only plain text and blocks rich beforeinput commands", () => {
   const { controller, text } = room("ab");
   const { editor } = openEditor(controller);
