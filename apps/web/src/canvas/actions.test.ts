@@ -15,6 +15,7 @@ import {
   addZone,
   compareZOrder,
   deleteSelection,
+  moveObjects,
   resizeObject,
   updateObjectGeometry,
 } from "./actions";
@@ -140,6 +141,55 @@ it("deletes every merged arrow in the selected direction and restores them in on
     b.destroy();
     left.destroy();
     right.destroy();
+  }
+});
+
+it("preserves a peer's coordinate during a group drag and ignores a return to the start", () => {
+  const doc = initRoomDoc();
+  const undo = new UndoController(doc);
+  const peer = new Y.Doc();
+  const { elements } = getRoomRoots(doc);
+  const original = new Map([
+    ["a", { x: 100, y: 200 }],
+    ["b", { x: 300, y: 400 }],
+  ]);
+  try {
+    for (const [id, { x, y }] of original)
+      elements.set(
+        id,
+        new Y.Map<unknown>([
+          ["x", x],
+          ["y", y],
+        ]),
+      );
+    const before = Y.encodeStateVector(doc);
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    getRoomRoots(peer).elements.get("a")?.set("y", 280);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer, before));
+
+    moveObjects(doc, undo, original, original);
+    expect(elements.get("a")?.get("y")).toBe(280);
+    expect(undo.undoCount).toBe(0);
+
+    moveObjects(
+      doc,
+      undo,
+      new Map([
+        ["a", { x: 120, y: 200 }],
+        ["b", { x: 320, y: 400 }],
+      ]),
+      original,
+    );
+    expect(elements.get("a")?.toJSON()).toEqual({ x: 120, y: 280 });
+    expect(elements.get("b")?.toJSON()).toEqual({ x: 320, y: 400 });
+    expect(undo.undoCount).toBe(1);
+    undo.undo();
+    expect(elements.get("a")?.toJSON()).toEqual({ x: 100, y: 280 });
+    expect(elements.get("b")?.toJSON()).toEqual({ x: 300, y: 400 });
+  } finally {
+    peer.destroy();
+    undo.destroy();
+    doc.destroy();
   }
 });
 

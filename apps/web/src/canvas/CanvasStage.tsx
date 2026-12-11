@@ -855,19 +855,17 @@ export function CanvasStage({
     }
     if (gesture.kind === "pan" || !gesture.moved) return;
     if (gesture.kind === "group") {
-      if (commit && canEdit) {
-        moveObjects(doc, undo, gesture.current);
-      } else {
-        const restored = new Map<string, Point>();
-        for (const id of gesture.ids) {
-          const object =
-            view.elements.get(id) ??
-            view.strokes.get(id) ??
-            view.comments.get(id);
-          if (object) restored.set(id, object);
-        }
-        paintGroup(restored, gesture.ids);
+      const restored = new Map<string, Point>();
+      for (const id of gesture.ids) {
+        const object =
+          view.elements.get(id) ??
+          view.strokes.get(id) ??
+          view.comments.get(id);
+        if (object) restored.set(id, object);
       }
+      paintGroup(restored, gesture.ids);
+      if (commit && canEdit)
+        moveObjects(doc, undo, gesture.current, gesture.original);
       return;
     }
     const object = (gesture.root === "zones" ? view.zones : view.elements).get(
