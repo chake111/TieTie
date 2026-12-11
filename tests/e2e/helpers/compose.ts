@@ -31,6 +31,8 @@ export interface ComposeStack {
   start(): Promise<void>;
   storageCounts(): Promise<{ rooms: number; objects: number; updates: number }>;
   ageRoomsAfterStop(ageMs: number): Promise<void>;
+  readLogs(): Promise<{ app: string; access: string; runtime: string }>;
+  runPeer(script: string, args: string[]): Promise<string>;
 }
 
 export async function withCompose(
@@ -40,12 +42,18 @@ export async function withCompose(
     idleTtlSeconds,
     sweepIntervalMs,
     emptyRoomTtlHours,
+    roomMemoryIdleMs,
+    profileScript,
+    appCpus,
     browserSuite = false,
   }: {
     idleTtlDays?: number;
     idleTtlSeconds?: number;
     sweepIntervalMs?: number;
     emptyRoomTtlHours?: number;
+    roomMemoryIdleMs?: number;
+    profileScript?: string;
+    appCpus?: number;
     browserSuite?: boolean;
   } = {},
 ): Promise<void> {
@@ -55,6 +63,8 @@ export async function withCompose(
   const subnet = `10.252.${randomInt(1, 255)}.0/24`;
   const folder = await mkdtemp(join(tmpdir(), project));
   const appEnv = join(folder, "app.env");
+  const overlay = join(folder, "profile.yml");
+  const needsOverlay = profileScript !== undefined || appCpus !== undefined;
   const prefix = [
     "compose",
     "--env-file",
@@ -64,6 +74,7 @@ export async function withCompose(
     "-f",
     "deploy/docker-compose.yml",
   ];
+  if (needsOverlay) prefix.push("-f", overlay);
   const env = {
     ...process.env,
     LOCAL_PORT: String(port),
@@ -118,6 +129,7 @@ export async function withCompose(
       ["ROOM_IDLE_TTL_SECONDS", idleTtlSeconds],
       ["SWEEPER_INTERVAL_MS", sweepIntervalMs],
       ["EMPTY_ROOM_TTL_HOURS", emptyRoomTtlHours],
+      ["ROOM_MEMORY_IDLE_MS", roomMemoryIdleMs],
       ["NODE_ENV", idleTtlSeconds === undefined ? undefined : "test"],
     ]
       .filter(([, value]) => value !== undefined)
@@ -133,10 +145,36 @@ export async function withCompose(
       appEnv,
       `DATA_DIR=/data/boards\nTRUSTED_PROXY_CIDRS=${subnet}\n` + ttl + traffic,
     );
+    if (needsOverlay) {
+      const command = profileScript
+        ? [
+            "node",
+            "--input-type=module",
+            "-e",
+            profileScript.replaceAll("$", () => "$$"),
+          ]
+        : undefined;
+      // eslint-disable-next-line security/detect-non-literal-fs-filename
+      await writeFile(
+        overlay,
+        JSON.stringify({ services: { app: { command, cpus: appCpus } } }),
+      );
+    }
     await compose(
       ["up", "-d", "--build", "--wait", "--wait-timeout", "90"],
       130_000,
     );
+    if (appCpus !== undefined) {
+      const id = await compose(["ps", "-q", "app"]);
+      const nanoCpus = await docker([
+        "inspect",
+        "--format",
+        "{{.HostConfig.NanoCpus}}",
+        id,
+      ]);
+      if (Number(nanoCpus) !== appCpus * 1_000_000_000)
+        throw new Error("Benchmark CPU limit was not applied");
+    }
     await use({
       origin,
       async restart() {
@@ -156,6 +194,40 @@ export async function withCompose(
         return { confirmedAtMs, exitCode: await appState() };
       },
       start,
+      async readLogs() {
+        const [app, access, runtime] = await Promise.all([
+          compose(["logs", "--no-color", "--no-log-prefix", "app"]),
+          compose(["exec", "-T", "caddy", "cat", "/var/log/caddy/access.json"]),
+          compose([
+            "exec",
+            "-T",
+            "caddy",
+            "cat",
+            "/var/log/caddy/runtime.json",
+          ]),
+        ]);
+        return { app, access, runtime };
+      },
+      runPeer(script, args) {
+        return compose(
+          [
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "app",
+            "node",
+            "--input-type=module",
+            "-e",
+            script,
+            "/app/apps/server/package.json",
+            "ws://caddy",
+            origin,
+            ...args,
+          ],
+          65_000,
+        );
+      },
       async storageCounts() {
         const counts = await compose([
           "exec",
@@ -203,6 +275,7 @@ export async function withCompose(
     } finally {
       // The target is the absolute folder created above by mkdtemp.
       await rm(appEnv, { force: true });
+      if (needsOverlay) await rm(overlay, { force: true });
       // eslint-disable-next-line security/detect-non-literal-fs-filename
       await rmdir(folder);
     }
