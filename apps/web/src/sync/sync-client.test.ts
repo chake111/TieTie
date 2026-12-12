@@ -50,7 +50,7 @@ class SocketStub implements SyncSocket {
     this.onclose?.(new CloseEvent("close", { code, reason }));
   }
 
-  ready(schemaVersion = 1, isStorageFull = false): void {
+  ready(schemaVersion = 1, isStorageFull = false, cursorFrames = false): void {
     this.receive({
       type: FrameType.CTRL,
       message: {
@@ -60,6 +60,7 @@ class SocketStub implements SyncSocket {
         storageBytes: 160,
         maxRoomStorageBytes: 4_194_304,
         serverBuildId: "test",
+        ...(cursorFrames && { cursorFrames: true }),
       },
     });
   }
@@ -138,6 +139,30 @@ function addNote(doc: Y.Doc, id: string, content = "") {
     ]),
   );
 }
+
+it("enables compact cursors only for a connection with a positive handshake", () => {
+  const { client, socket } = fixture();
+  const cursor = {
+    type: FrameType.CURSOR,
+    clientId: 44,
+    baseClock: 1,
+    clock: 2,
+    cursor: { x: 0, y: 7 },
+  } as const;
+  client.start();
+  socket().open();
+  socket().ready(1, false, true);
+  expect(client.sendCursor(cursor)).toBe(true);
+  expect(socket().sent.at(-1)).toEqual(cursor);
+  socket().serverClose(1006);
+  vi.advanceTimersByTime(500);
+  socket().open();
+  socket().ready();
+  expect(client.sendCursor(cursor)).toBe(false);
+  expect(socket().sent.some((frame) => frame.type === FrameType.CURSOR)).toBe(
+    false,
+  );
+});
 
 it("sends offline edits with their missing acknowledged dependencies and keeps leave protection until ACK", () => {
   const { client, socket } = fixture();

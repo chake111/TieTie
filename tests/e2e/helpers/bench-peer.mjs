@@ -32,6 +32,7 @@ const decoding = require("lib0/decoding");
 const sync = require("y-protocols/sync");
 const {
   ChunkReassembler,
+  CURSOR_QUERY,
   decodeFrame,
   encodeFrame,
   encodeSyncFrames,
@@ -49,13 +50,17 @@ const noteId = (slot) =>
   "00000000-0000-4000-8000-" + String(slot).padStart(12, "0");
 
 function connect(slot, syncDoc) {
-  const socket = new WebSocket(endpoint + room.replace("/r/", "/ws/"), {
-    origin,
-  });
+  const socket = new WebSocket(
+    endpoint + room.replace("/r/", "/ws/") + "?" + CURSOR_QUERY,
+    {
+      origin,
+    },
+  );
   const doc = new Y.Doc();
   let sequence = 0;
   let transfer = 0;
   let closedCode;
+  let baseClock = 0;
   const reassemble = new ChunkReassembler(timers, () => socket.terminate());
   const send = (payload, write) => {
     if (socket.readyState !== WebSocket.OPEN) return;
@@ -78,6 +83,8 @@ function connect(slot, syncDoc) {
         frame.type === FrameType.CTRL &&
         frame.message.type === "SESSION_READY"
       ) {
+        if (!frame.message.cursorFrames)
+          return reject(new Error("Benchmark peer missing cursor negotiation"));
         if (!syncDoc) resolve();
         else
           send(
@@ -116,22 +123,38 @@ function connect(slot, syncDoc) {
         throw new Error(`Benchmark peer closed with code ${closedCode}`);
     },
     move(sample) {
+      const clock = sample + 1;
+      const cursor = {
+        x:
+          slot === 0
+            ? 100 + 4 * sample
+            : 110 + ((8 * sample + 37 * slot) % 650),
+        y: 150 + slot * 19,
+      };
+      if (baseClock && (clock - baseClock) * 83 < 15_000) {
+        socket.send(
+          encodeFrame({
+            type: FrameType.CURSOR,
+            clientId: doc.clientID,
+            baseClock,
+            clock,
+            cursor,
+          }),
+        );
+        return;
+      }
+      baseClock = clock;
       const payload = encoding.encode((encoder) => {
         encoding.writeVarUint(encoder, 1);
         encoding.writeVarUint(encoder, doc.clientID);
-        encoding.writeVarUint(encoder, sample + 1);
+        encoding.writeVarUint(encoder, clock);
         encoding.writeVarString(
           encoder,
           JSON.stringify({
             nickname: slot === 0 ? "采样光标" : `压测成员${slot}`,
             color: "orange",
-            cursor: {
-              x:
-                slot === 0
-                  ? 100 + 4 * sample
-                  : 110 + ((8 * sample + 37 * slot) % 650),
-              y: 150 + slot * 19,
-            },
+            cursor,
+            selection: "",
           }),
         );
       });

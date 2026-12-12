@@ -48,8 +48,9 @@ export class CursorOverlay {
 
     const now = performance.now();
     const node = cursor?.node ?? document.createElement("div");
-    node.className = `remote-cursor ${AVATAR_TONES[peer.color].className}`;
-    node.textContent = peer.nickname;
+    const className = `remote-cursor ${AVATAR_TONES[peer.color].className}`;
+    if (node.className !== className) node.className = className;
+    if (node.textContent !== peer.nickname) node.textContent = peer.nickname;
     if (!cursor) this.layer.append(node);
     this.#cursors.set(peer.sessionId, {
       node,

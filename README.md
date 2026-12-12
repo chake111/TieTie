@@ -1,6 +1,8 @@
 # 贴贴板（TieTie）
 
-多人协作白板。阶段二提供前后端构建、SQLite 探针和容器运行基线。产品验收条件见 [SPEC.md](docs/SPEC.md)，环境变量和部署约定见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+TieTie 是一款免登录多人协作白板。创建房间后，通过邀请链接和协作者在同一块画布上编辑便签、图形、箭头和分区，也可以画笔迹、写批注和发表情。白板支持在线光标、个人撤销、中文输入法组字和同标签页的离线重连。
+
+产品验收条件见 [规格](docs/SPEC.md)，实测结果见 [验收记录](docs/VERIFY_CHECKLIST.md)，环境变量和安全约定见 [架构文档](docs/ARCHITECTURE.md)。魔搭演示入口和实测唤醒耗时将在候选验收后公布。演示白板使用临时存储，请另存重要内容。[发布与运维手册](docs/RELEASE_RUNBOOK.md)
 
 ## 本地验证
 

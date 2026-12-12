@@ -93,7 +93,7 @@ TieTie/
 │   └── shared/                   # 无运行环境依赖，前后端共同引用（含同级 *.test.ts）
 │       └── src/
 │           ├── tokens.ts         # 白名单枚举、默认/最小/最大尺寸、限额常量
-│           ├── protocol.ts       # 二进制帧信封（0x01–0x05）、分片编解码、错误码、WS Close Code
+│           ├── protocol.ts       # 二进制帧信封（0x01–0x06）、分片编解码、错误码、WS Close Code
 │           ├── normalize.ts      # 读时规范化全量纯函数（枚举/几何/点集/标题/昵称/端点）
 │           ├── crdt-schema.ts    # Yjs 根容器键名、扁平表情键编解码、对象计数与连线去重规则
 │           └── unicode.ts        # 码点计数截断、控制/双向覆写字符剥离
@@ -238,7 +238,7 @@ interface TieTieYDocRoot {
 | :--- | :--- | :--- | :--- |
 | `POST /api/rooms` | **唯一建房入口** | `201 Created`<br>`{ "roomId": "<22-char base64url>", "title": "未命名白板", "createdAt": 1730000000000 }` | `429 RATE_LIMITED`（含 `Retry-After`）<br>`503 STORAGE_CAPACITY_EXCEEDED`（超 `MAX_TOTAL_ROOMS` 或全站含 WAL 预留超 `MAX_STORAGE_MB`）<br>**预初始化**：同步生成带 `meta.schemaVersion=1` 与 `meta.title=Y.Text()` 的初始快照 |
 | `GET /api/rooms/:roomId` | 查询房间存在性与元数据 | `200 OK`<br>`{ "roomId": "...", "title": "...", "createdAt": ..., "activeConnections": 3, "storageBytes": 12480, "isStorageFull": false }` | `404 ROOM_NOT_FOUND`（**格式不符正则 `^[A-Za-z0-9_-]{16,64}$` 亦直接短路返回 `404`**，不查库且匹配 AC-1 `nonexistent-id`；不存在或已过 TTL 同返回 `404`）<br>`429 RATE_LIMITED`<br>**硬约束**：绝不自动建房，绝不刷新 `last_active_at`；返回 `title` 已做规范化截断 |
-| `GET /api/config` | 公开实例运行参数 | `200 OK`<br>`{ "roomIdleTtlDays": 30, "emptyRoomTtlHours": 24, "maxObjectsSoftCap": 500, "maxRoomStorageBytes": 4194304, "maxConnectionsPerRoom": 40, "schemaVersion": 1 }` | `roomIdleTtlDays` 反映实际生效配置（`0` 表示关闭自动清理）；禁止暴露内部路径或密钥 |
+| `GET /api/config` | 公开实例运行参数 | `200 OK`<br>`{ "ephemeralStorage": false, "roomIdleTtlDays": 30, "emptyRoomTtlHours": 24, "maxObjectsSoftCap": 500, "maxRoomStorageBytes": 4194304, "maxConnectionsPerRoom": 40, "schemaVersion": 1 }` | `roomIdleTtlDays` 反映实际生效配置（`0` 表示关闭自动清理），`ephemeralStorage` 启用演示站提示。禁止暴露内部路径或密钥 |
 | `GET /healthz` | 存活探针 | `200 OK` `{ "status": "ok" }` | 进程存活即返回 `200` |
 | `GET /readyz` | 就绪探针 | `200 OK` `{ "status": "ready", "activeRooms": 12 }` | 停机中（`shuttingDown=true`）或 SQLite 探活失败返回 `503` |
 | `GET /` · `GET /r/:roomId` | 前端 SPA 路由 | `200 OK` 返回 `index.html` | `/r/:roomId` 由前端拉取 `GET /api/rooms/:roomId` 判断进入白板或展示「房间不存在或已过期」页 |
@@ -259,6 +259,7 @@ interface TieTieYDocRoot {
 3. **注册连接与 `SESSION_READY` 门禁**：
    - 全部通过后在同一同步 tick 内加载（或复用内存）房间 `Y.Doc`、刷新 `last_active_at`、注册连接，并立即下发首帧：
      `0x04 CTRL { type: "SESSION_READY", isStorageFull, storageBytes, maxRoomStorageBytes, schemaVersion: 1, serverBuildId }`，随后发起 `y-protocols/sync` SyncStep1 双向握手与当前 Awareness 状态广播。
+   - 新版客户端在 WebSocket 地址上加 `?cursor=1`。支持精简光标帧的服务端在该连接的 `SESSION_READY` 中返回 `cursorFrames: true`。每次重连重新协商，任一端缺少支持时沿用 `0x02`。邀请地址保持原样。
    - **客户端状态机**：客户端在 `ws.onopen` 时进入 `HANDSHAKING`，收到 `SESSION_READY` 后校验 `schemaVersion`。版本兼容时进入 `CONNECTED` 并请求服务端快照。收到服务端的状态向量后，客户端从当前文档生成一次 SyncStep2，补齐服务端缺少的改动，随后按序发送新增编辑。版本不兼容时停止写入并提示刷新。
 
 #### 全量 WS Close Code 与客户端行为契约
@@ -287,6 +288,13 @@ interface TieTieYDocRoot {
 | `0x03` | `SYNC_CHUNK` | 双向 | `[0x03][clientSeq: varUint][transferId: varUint][chunkIndex: varUint][totalChunks: varUint][totalBytes: varUint][sliceBytes]`<br>分片发送阈值：`60,000` bytes（确保含头部单帧恒 `≤ 60,128 < 65,536` bytes） |
 | `0x04` | `CTRL` | Server → Client | `[0x04][utf8JsonBytes]`<br>UTF-8 JSON 控制对象（单帧 `≤ 4,096` bytes）：`SESSION_READY` / `ROOM_STORAGE_FULL` / `ROOM_WRITABLE` / `STORAGE_CAPACITY_EXCEEDED` |
 | `0x05` | `SYNC_ACK` | Server → Client | `[0x05][ackedSeq: varUint][serverTimeMs: varUint]`<br>对 C→S `clientSeq ≥ 1` 写批次的接收确认帧 |
+| `0x06` | `CURSOR` | 双向 | `[0x06][clientId: varUint][baseClock: varUint][clock: varUint][x × 10: varInt][y × 10: varInt]`，最多 28 字节。坐标为世界坐标的十分之一单位，保留一位小数。 |
+
+#### 光标与选区
+
+- 连接建立、身份或选区改变、光标离开画布时发送完整 `0x02`。连续移动时每 83 ms 合并一次指针事件，发送绝对坐标。持续移动期间每隔约 15 秒刷新完整状态，空闲时由 Yjs Awareness 续期。
+- `baseClock` 指向该发送方最近一次完整状态的时钟。服务端核对连接归属、基准时钟和递增的 `clock`。两种帧共用 Awareness 限流额度。服务端丢弃缺少对应完整状态或已过期的移动，下一次完整更新可恢复同步。
+- 服务端按接收者协商结果转发。旧版接收者和新入房的成员收到含最新坐标及选区的完整快照。新版接收者复用已缓存的身份和选区，更新坐标、时钟和最后活跃时间，沿用原有的离场清理逻辑。光标和选区仅存在于内存中。
 
 #### `0x05 SYNC_ACK` 语义与持久化边界（支撑离线防护与 AC-9）
 - **触发时刻**：服务端在收到完整 `clientSeq ≥ 1` 的 SyncStep2/Update，且通过格式校验、全站/单房容量校验、成功执行 `Y.applyUpdate(room.doc, update)` 并压入房间 `pendingUpdates` 待落盘队列后，**立即**向发送连接下发 `0x05 SYNC_ACK`（不等待 500–1500 ms 的异步 SQLite 刷盘）。
@@ -296,7 +304,7 @@ interface TieTieYDocRoot {
 
 #### 双向分片、发送端超限与接收护栏
 - **发送端 FIFO 队列与超大离线更新边界**：
-  - 客户端与服务端统一维护严格 FIFO Sync 发送队列：正在发送一条 `0x03 SYNC_CHUNK` 分片序列期间，后续新产生的 `0x01 SYNC` 必须排队等待当前分片发完再按序发出，禁止上行交错乱序；下行 `0x01`/`0x03` 严格 FIFO 串行，允许 `0x02 AWARENESS` / `0x04 CTRL` / `0x05 SYNC_ACK` 交错。
+  - 客户端与服务端统一维护严格 FIFO Sync 发送队列。正在发送一条 `0x03 SYNC_CHUNK` 分片序列期间，后续新产生的 `0x01 SYNC` 必须排队等待当前分片发完再按序发出，禁止上行交错乱序。下行 `0x01`/`0x03` 严格 FIFO 串行，允许 `0x02 AWARENESS` / `0x04 CTRL` / `0x05 SYNC_ACK` / `0x06 CURSOR` 交错。
   - 若待发 Sync 载荷 `≤ 60,000` bytes 发 `0x01`；若 `60,000 < len ≤ 4,259,840`（`4 MiB + 64 KiB` 协议头余量）按 `60,000` bytes 切片发 `0x03`。
   - **发送端超限处理（`len > 4,259,840` bytes）**：若客户端离线累积的 SyncStep2/Update 超过单次协议传输上限无法发出，客户端立即走与 `4413` 相同的本地拒写回同步路径——弹出「离线改动超过房间存储上限未能保存，已回同步至服务端最新状态」、解除对应 `beforeunload` 拦截、销毁脏本地 `Y.Doc`、关闭当前 WS 并以**全新随机 `clientID`** 重新连接拉取权威全量快照（AC-10 覆盖该边界测试）。
 - **服务端接收与安全护栏**：
@@ -491,8 +499,10 @@ CREATE INDEX IF NOT EXISTS idx_room_updates_room_seq ON room_updates(room_id, se
 | `SITE_ADDRESS` | `:80` | Caddy 站点入口地址（本地开发与 CI 为 `:80`；公网生产改为域名以自动开启 Let's Encrypt HTTPS/WSS） |
 | `PUBLIC_ORIGIN` | `http://localhost:8080` | 站点公网主 Origin，用于 CSP `connect-src` 与默认允许来源 |
 | `ALLOWED_ORIGINS` | *（默认取 `PUBLIC_ORIGIN`）* | WS 握手允许的 Origin 精确白名单（支持逗号分隔多值） |
-| `TRUSTED_PROXY_CIDRS` | `172.28.0.0/24,127.0.0.1/32,::1/128` | 允许信任 `X-Real-IP` 的反代网段白名单 |
+| `CSP_FRAME_ANCESTORS` | 空（`frame-ancestors 'none'`） | 应用响应允许的 iframe 父来源。接受逗号分隔的精确 HTTPS Origin。Compose 的 Caddy 按自托管策略禁止嵌入 |
+| `TRUSTED_PROXY_CIDRS` | `172.28.0.0/24,127.0.0.1/32,::1/128` | 允许信任 `X-Real-IP` 的反代网段白名单。`none` 表示 HTTP 与 WS 按直接 TCP 对端计数 |
 | `DATA_DIR` | `/data` | SQLite 数据库文件目录。Compose 支持 `/data` 及其子目录，启动时校验持久卷边界。 |
+| `EPHEMERAL_STORAGE` | `0` | `1` 在首页和房间显示临时存储提示。数据库路径由 `DATA_DIR` 决定 |
 | `ROOM_IDLE_TTL_DAYS` | `30` | 常规闲置清理天数；`0` 表示关闭全部自动清理 |
 | `EMPTY_ROOM_TTL_HOURS` | `24` | 空房（从未连过 WS 或 0 对象）短周期清理小时数；`ROOM_IDLE_TTL_DAYS=0` 时同步关闭 |
 | `ROOM_IDLE_TTL_SECONDS` | *（空，仅 `NODE_ENV=test` 生效）* | 自动化测试专用短周期 TTL，生产环境启动时显式忽略 |

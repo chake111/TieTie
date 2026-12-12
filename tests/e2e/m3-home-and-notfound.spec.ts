@@ -14,6 +14,54 @@ import {
 } from "./helpers/board";
 import { withCompose } from "./helpers/compose";
 
+test("shares the canonical room link and reloads the creator tab", async ({
+  page,
+}) => {
+  const wire = watchFrames(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        async writeText(value: string) {
+          if (sessionStorage.getItem("clipboard-blocked")) {
+            throw new DOMException("Clipboard blocked", "NotAllowedError");
+          }
+          sessionStorage.setItem("clipboard-text", value);
+        },
+      },
+    });
+  });
+  const room = await createBoard(page);
+  const invite = page.url();
+  await page.evaluate(() =>
+    history.replaceState(
+      history.state,
+      "",
+      location.pathname + "?marker=discard#discard",
+    ),
+  );
+  const title = page.getByRole("button", { name: "编辑白板标题" });
+  await title.click();
+  const editor = page.getByRole("textbox", { name: "编辑白板标题" });
+  await editor.fill("邀请刷新测试");
+  await editor.press("Enter");
+  await expect.poll(() => lastWrite(wire.sent)).toBeGreaterThan(0);
+  await waitForAck(wire, lastWrite(wire.sent));
+  const share = page.getByRole("button", { name: "邀请协作" });
+  await share.click();
+  await expect(page.getByText("邀请链接已复制")).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("clipboard-text")),
+  ).toBe(invite);
+  await page.evaluate(() => sessionStorage.setItem("clipboard-blocked", "1"));
+  await share.click();
+  const manual = page.locator("#invite-url");
+  await expect(manual).toHaveValue(invite);
+  await page.reload();
+  await expect(stage(page)).toBeVisible();
+  await expect(title).toHaveText("邀请刷新测试");
+  expect(new URL(page.url()).pathname).toBe(room);
+});
+
 test("creates an empty board, joins by identifier and link, and keeps a removable visit", async ({
   page,
 }) => {

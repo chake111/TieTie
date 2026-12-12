@@ -3,7 +3,7 @@ import { useStore } from "zustand";
 import { Brand } from "../components/Brand";
 import { CreateRoomButton } from "../components/CreateRoomButton";
 import { forgetRoom, identityStore } from "../store/identity-store";
-import { roomExpiryText, roomIdFromInput } from "./room-links";
+import { roomIdFromInput, roomStorageNotice } from "./room-links";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   dateStyle: "medium",
@@ -13,7 +13,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
 export function HomePage({ navigate }: { navigate(path: string): void }) {
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
-  const [expiry, setExpiry] = useState<string>();
+  const [storageNotice, setStorageNotice] = useState<string>();
   const recent = useStore(identityStore, (state) => state.recentRooms);
 
   useEffect(() => {
@@ -23,7 +23,8 @@ export function HomePage({ navigate }: { navigate(path: string): void }) {
         const response = await fetch("/api/config", { signal: request.signal });
         if (!response.ok) return;
         const config: unknown = await response.json();
-        if (!request.signal.aborted) setExpiry(roomExpiryText(config));
+        if (!request.signal.aborted)
+          setStorageNotice(roomStorageNotice(config)?.text);
       } catch {
         // Joining and creating remain available when configuration is unavailable.
       }
@@ -100,7 +101,7 @@ export function HomePage({ navigate }: { navigate(path: string): void }) {
             <p>暂无访问记录</p>
           )}
         </section>
-        {expiry && <p className="landing-expiry">{expiry}</p>}
+        {storageNotice && <p className="landing-expiry">{storageNotice}</p>}
       </main>
     </div>
   );

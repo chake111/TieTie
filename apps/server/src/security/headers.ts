@@ -1,4 +1,7 @@
-export function buildSecurityHeaders(wsOrigin: string) {
+export function buildSecurityHeaders(
+  wsOrigin: string,
+  frameAncestors: readonly string[] = [],
+) {
   return {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
@@ -12,7 +15,7 @@ export function buildSecurityHeaders(wsOrigin: string) {
       `connect-src 'self' ${wsOrigin}`,
       "object-src 'none'",
       "base-uri 'none'",
-      "frame-ancestors 'none'",
+      `frame-ancestors ${frameAncestors.join(" ") || "'none'"}`,
       "form-action 'self'",
     ].join("; "),
     "Cache-Control": "no-store",

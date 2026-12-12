@@ -9,6 +9,7 @@ import * as Y from "yjs";
 import {
   AVATAR_TONES,
   DEFAULT_TOKENS,
+  FrameType,
   MAX_SELECTION_ITEMS,
   WORLD_MAX,
   WORLD_MIN,
@@ -17,11 +18,13 @@ import {
   isUuid,
   sanitizeNickname,
   type AvatarColor,
+  type CursorFrame,
 } from "@tietie/shared";
 import type { Point } from "../canvas/actions";
 import type { Identity } from "../store/identity-store";
 
 const FRAME_INTERVAL_MS = 83;
+const FULL_REFRESH_MS = 15_000;
 
 export interface OnlineMember {
   sessionId: number;
@@ -72,11 +75,13 @@ export class RoomAwareness {
   #selection = "";
   #connected = false;
   #timer: number | undefined;
+  #base: { clock: number; sentAt: number } | undefined;
 
   constructor(
     identity: Identity,
     private readonly send: (payload: Uint8Array) => void,
     private readonly membersChanged: (members: readonly OnlineMember[]) => void,
+    private readonly sendCursor?: (frame: CursorFrame) => boolean,
   ) {
     this.#identity = identity;
     this.#awareness.on("update", this.#sendLocal);
@@ -86,6 +91,7 @@ export class RoomAwareness {
   setConnected(connected: boolean): void {
     if (connected === this.#connected) return;
     this.#connected = connected;
+    this.#base = undefined;
     if (connected) {
       this.#publish();
     } else {
@@ -136,6 +142,32 @@ export class RoomAwareness {
     }
   }
 
+  receiveCursor(frame: CursorFrame): void {
+    const peer = this.#peers.get(frame.clientId);
+    const meta = this.#awareness.meta.get(frame.clientId);
+    const state = this.#awareness.getStates().get(frame.clientId);
+    // A late joiner's replay may already be newer than the sender's base clock.
+    if (
+      !this.#connected ||
+      !peer ||
+      !state ||
+      !meta ||
+      meta.clock < frame.baseClock ||
+      meta.clock >= frame.clock
+    )
+      return;
+    // Mirror the remote Yjs clock and timeout without serializing up to 500 IDs.
+    // Keep the stored position current for the next full-state comparison.
+    meta.clock = frame.clock;
+    meta.lastUpdated = Date.now();
+    state.cursor = frame.cursor;
+    if (peer.cursor?.x === frame.cursor.x && peer.cursor.y === frame.cursor.y)
+      return;
+    const next = { ...peer, cursor: frame.cursor };
+    this.#peers.set(frame.clientId, next);
+    for (const listener of this.#cursorListeners) listener(next, frame.cursor);
+  }
+
   observeCursors(listener: CursorListener): () => void {
     this.#cursorListeners.add(listener);
     for (const peer of this.#peers.values()) listener(peer, peer.cursor);
@@ -162,6 +194,20 @@ export class RoomAwareness {
   }
 
   #publish(): void {
+    const previous = this.#awareness.getLocalState();
+    if (
+      previous?.nickname !== this.#identity.nickname ||
+      previous.color !== this.#identity.color ||
+      previous.selection !== this.#selection
+    ) {
+      this.#base = undefined;
+    } else if (
+      this.#base &&
+      previous.cursor?.x === this.#position?.x &&
+      previous.cursor?.y === this.#position?.y
+    ) {
+      return;
+    }
     this.#awareness.setLocalState({
       nickname: this.#identity.nickname,
       color: this.#identity.color,
@@ -171,9 +217,28 @@ export class RoomAwareness {
   }
 
   #sendLocal = (_change: unknown, origin: unknown): void => {
-    if (this.#connected && origin === "local") {
-      this.send(encodeAwarenessUpdate(this.#awareness, [this.#doc.clientID]));
-    }
+    if (!this.#connected || origin !== "local") return;
+    const clientId = this.#doc.clientID;
+    const clock = this.#awareness.meta.get(clientId)!.clock;
+    const cursor = this.#awareness.getLocalState()?.cursor as Point | null;
+    const now = performance.now();
+    if (
+      this.#base &&
+      cursor &&
+      now - this.#base.sentAt < FULL_REFRESH_MS &&
+      this.sendCursor?.({
+        type: FrameType.CURSOR,
+        clientId,
+        clock,
+        baseClock: this.#base.clock,
+        cursor,
+      })
+    )
+      return;
+    // A failed socket write can synchronously disconnect this instance.
+    if (!this.#connected) return;
+    this.#base = { clock, sentAt: now };
+    this.send(encodeAwarenessUpdate(this.#awareness, [clientId]));
   };
 
   #updatePeers = ({

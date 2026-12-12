@@ -23,3 +23,20 @@ it("returns the strict deployed CSP and accepts an exact, singular Origin", () =
   expect(isAllowedWsOrigin(["https://board.example.org"], allowed)).toBe(false);
   expect(isAllowedWsOrigin("https://board.example.org/", allowed)).toBe(false);
 });
+
+it("puts the two frame parents only in the CSP frame-ancestors directive", () => {
+  const parents = ["https://modelscope.cn", "https://www.modelscope.cn"];
+  const appOrigin = "https://tietie.example.org";
+  const wsOrigin = "wss://tietie.example.org";
+  const headers = buildSecurityHeaders(wsOrigin, parents);
+  expect(headers).toEqual({
+    ...buildSecurityHeaders(wsOrigin),
+    "Content-Security-Policy": buildSecurityHeaders(wsOrigin)[
+      "Content-Security-Policy"
+    ].replace("frame-ancestors 'none'", `frame-ancestors ${parents.join(" ")}`),
+  });
+  expect(isAllowedWsOrigin(appOrigin, [appOrigin])).toBe(true);
+  for (const parent of parents) {
+    expect(isAllowedWsOrigin(parent, [appOrigin])).toBe(false);
+  }
+});

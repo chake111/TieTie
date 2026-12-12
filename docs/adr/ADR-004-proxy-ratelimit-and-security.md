@@ -91,6 +91,8 @@ X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; img-src 'self' data:; font-src 'self'; connect-src 'self' wss://<PUBLIC_HOST>; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
 ```
 
+2026-12-11，维护者批准魔搭公开演示站使用 `frame-ancestors https://modelscope.cn https://www.modelscope.cn`。两个来源分别对应空间首页和邀请落地页。自托管沿用上述默认响应头。魔搭的 WS 握手单独校验实际白板应用的 Origin。
+
 ### 关键细节说明
 1. **`style-src 'self'; style-src-attr 'none'`（无 `'unsafe-inline'`）可行性**：
    - 生产构建由 Vite + Tailwind v4 输出静态外链 `.css`，无内联 `<style>`；静态配色、字号、边框、层级通过 `tokens.css` 白名单 class 切换；动态几何坐标与尺寸通过 CSSOM `el.style.transform` / `width` / `minHeight` 赋值，不触发 `style-src-attr` 阻断；严禁拼接 `style="..."` 属性字符串或调用 `setAttribute('style', ...)`。

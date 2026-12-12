@@ -24,7 +24,7 @@ const ready: ControlMessage = {
   serverBuildId: "test",
 };
 
-it("encodes and decodes all five wire frame types", () => {
+it("encodes and decodes all wire frame types", () => {
   const data = Uint8Array.of(0, 1, 2);
   const frames: ProtocolFrame[] = [
     { type: FrameType.SYNC, clientSeq: 128, payload: data },
@@ -44,14 +44,22 @@ it("encodes and decodes all five wire frame types", () => {
       ackedSeq: 128,
       serverTimeMs: 1_730_000_000_000,
     },
+    {
+      type: FrameType.CURSOR,
+      clientId: 123,
+      baseClock: 5,
+      clock: 6,
+      cursor: { x: -40.3, y: 8.2 },
+    },
   ];
   const encoded = frames.map(encodeFrame);
-  expect(encoded.map((bytes) => bytes[0])).toEqual([1, 2, 3, 4, 5]);
+  expect(encoded.map((bytes) => bytes[0])).toEqual([1, 2, 3, 4, 5, 6]);
   expect(encoded[0]).toEqual(Uint8Array.of(1, 128, 1, 0, 1, 2));
   expect(encoded[1]).toEqual(Uint8Array.of(2, 0, 1, 2));
   expect(encoded.map(decodeFrame)).toEqual(frames);
 
   const controls: ControlMessage[] = [
+    { ...ready, cursorFrames: true },
     { type: "ROOM_STORAGE_FULL", storageBytes: 4_194_305 },
     { type: "ROOM_WRITABLE" },
     { type: "STORAGE_CAPACITY_EXCEEDED" },
@@ -60,6 +68,36 @@ it("encodes and decodes all five wire frame types", () => {
     const frame = { type: FrameType.CTRL, message } as const;
     expect(decodeFrame(encodeFrame(frame).buffer)).toEqual(frame);
   }
+});
+
+it("bounds cursor coordinates and clocks and rejects truncated or padded frames", () => {
+  const frame = {
+    type: FrameType.CURSOR,
+    clientId: 0xffff_ffff,
+    baseClock: Number.MAX_SAFE_INTEGER - 1,
+    clock: Number.MAX_SAFE_INTEGER,
+    cursor: { x: -50_000, y: 50_000 },
+  } as const;
+  const bytes = encodeFrame(frame);
+  expect(bytes.length).toBeLessThanOrEqual(28);
+  expect(decodeFrame(bytes)).toEqual(frame);
+  expect(() => decodeFrame(bytes.slice(0, -1))).toThrow(RangeError);
+  expect(() => decodeFrame(Uint8Array.of(6, 1, 1, 2, 0, 0, 0))).toThrow(
+    RangeError,
+  );
+  for (const x of [50_000.1, -50_001, 5.05, NaN, Infinity])
+    expect(() => encodeFrame({ ...frame, cursor: { x, y: 0 } })).toThrow(
+      RangeError,
+    );
+  expect(() => encodeFrame({ ...frame, clientId: 2 ** 32 })).toThrow(
+    RangeError,
+  );
+  expect(() => encodeFrame({ ...frame, clock: frame.baseClock })).toThrow(
+    RangeError,
+  );
+  expect(() => decodeFrame(Uint8Array.of(6, 1, 2, 2, 0, 0))).toThrow(
+    RangeError,
+  );
 });
 
 it("distinguishes payload thresholds from complete wire frame limits", () => {
