@@ -214,6 +214,95 @@ it("rejects missing structs and missing delete dependencies without changing the
   }
 });
 
+it("validates consecutive writes against the latest accepted state of the right room", () => {
+  const directory = mkdtempSync(join(tmpdir(), "tietie-validation-"));
+  const db = openStore(directory);
+  const store = new SqliteRoomStore(db);
+  const manager = new RoomManager(store, readConfig({}), systemClock, vi.fn());
+  try {
+    const socket = {};
+    const a = manager.connect(manager.createRoom().id, socket);
+    const b = manager.connect(manager.createRoom().id, {});
+    if (!a.ok || !b.ok) throw new Error("Expected two online rooms");
+    const source = replicaOf(a.room.doc);
+    try {
+      const title = getRoomRoots(source).meta.get("title");
+      if (!(title instanceof Y.Text)) throw new Error("Expected title");
+      const append = (value: string) =>
+        makeUpdate(source, () => title.insert(title.length, value));
+      const first = append("A");
+      const second = append("B");
+      const third = append("C");
+      expect(manager.applyUpdate(a.room, first)).toBeUndefined();
+      expect(manager.applyUpdate(a.room, third)).toBe(ErrorCode.PROTOCOL_ERROR);
+      expect(manager.applyUpdate(a.room, second)).toBeUndefined();
+      expect(manager.applyUpdate(b.room, third)).toBe(ErrorCode.PROTOCOL_ERROR);
+      expect(manager.applyUpdate(a.room, third)).toBeUndefined();
+      expect(manager.applyUpdate(a.room, third)).toBeUndefined();
+      expect(manager.describeRoom(a.room.id)?.title).toBe("ABC");
+
+      // An edit outside applyUpdate must invalidate the cached base even
+      // when the next batch depends on a newly created nested type.
+      getRoomRoots(a.room.doc).meta.set("title", new Y.Text("new"));
+      Y.applyUpdate(source, Y.encodeStateAsUpdate(a.room.doc));
+      const replaced = getRoomRoots(source).meta.get("title");
+      if (!(replaced instanceof Y.Text)) throw new Error("Expected title");
+      const next = makeUpdate(source, () => replaced.insert(3, "!"));
+      expect(manager.applyUpdate(a.room, next)).toBeUndefined();
+      manager.disconnect(a.room, socket);
+      expect(store.getRoomMetadata(a.room.id)?.title).toBe("new!");
+    } finally {
+      source.destroy();
+    }
+  } finally {
+    manager.close();
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("releases the shared validation shadow on an idle gap or a room switch", () => {
+  vi.useFakeTimers({ now: 1000 });
+  const directory = mkdtempSync(join(tmpdir(), "tietie-shadow-"));
+  const db = openStore(directory);
+  const manager = new RoomManager(
+    new SqliteRoomStore(db),
+    readConfig({}),
+    systemClock,
+    vi.fn(),
+  );
+  const source = new Y.Doc();
+  const text = source.getText("content");
+  const append = () => makeUpdate(source, () => text.insert(text.length, "a"));
+  const destroy = vi.spyOn(Y.Doc.prototype, "destroy");
+  try {
+    const a = manager.connect(manager.createRoom().id, {});
+    const b = manager.connect(manager.createRoom().id, {});
+    if (!a.ok || !b.ok) throw new Error("Expected two online rooms");
+    destroy.mockClear();
+    const first = append();
+    expect(manager.applyUpdate(a.room, first)).toBeUndefined();
+    vi.advanceTimersByTime(300);
+    expect(manager.applyUpdate(a.room, append())).toBeUndefined();
+    vi.advanceTimersByTime(300);
+    expect(destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(manager.applyUpdate(a.room, append())).toBeUndefined();
+    expect(manager.applyUpdate(b.room, first)).toBeUndefined();
+    expect(destroy).toHaveBeenCalledTimes(2);
+    expect(a.room.doc.getText("content").toString()).toBe("aaa");
+    expect(b.room.doc.getText("content").toString()).toBe("a");
+  } finally {
+    destroy.mockRestore();
+    source.destroy();
+    manager.close();
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+    vi.useRealTimers();
+  }
+});
+
 it("reuses a live document and compacts after its last connection leaves", () => {
   vi.useFakeTimers({ now: 1000 });
   const directory = mkdtempSync(join(tmpdir(), "tietie-lifecycle-"));

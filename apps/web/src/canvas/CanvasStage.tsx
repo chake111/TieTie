@@ -173,6 +173,12 @@ export function CanvasStage({
   const viewportRef = useRef<ViewportController | null>(null);
   const redrawArrows = useRef<RedrawArrows | null>(null);
   const gestureRef = useRef<Gesture | undefined>(undefined);
+  // Pointer handlers read the last committed view so a peer's text edit
+  // doesn't replace the onPress prop on every card.
+  const gestureView = useRef(view);
+  useLayoutEffect(() => {
+    gestureView.current = view;
+  }, [view]);
   const spacePressed = useRef(false);
   const nodes = useRef(new Map<string, HTMLElement>());
   const zoneNodes = useRef(new Map<string, HTMLElement>());
@@ -249,10 +255,12 @@ export function CanvasStage({
     );
     viewportRef.current = viewport;
     const resize = new ResizeObserver((entries) => {
+      const changed = new Set<string>();
       for (const { target } of entries) {
         const id = ids.current.get(target);
-        if (id) redrawArrows.current?.(id);
+        if (id) changed.add(id);
       }
+      if (changed.size) redrawArrows.current?.(changed);
     });
     observer.current = resize;
     for (const node of nodes.current.values()) resize.observe(node);
@@ -565,12 +573,10 @@ export function CanvasStage({
     (ids: ReadonlySet<string>, event: PointerEvent) => {
       const viewport = viewportRef.current;
       if (!canEdit || !viewport) return;
+      const { elements, strokes, comments } = gestureView.current;
       const original = new Map<string, Point>();
       for (const id of ids) {
-        const object =
-          view.elements.get(id) ??
-          view.strokes.get(id) ??
-          view.comments.get(id);
+        const object = elements.get(id) ?? strokes.get(id) ?? comments.get(id);
         if (object) original.set(id, { x: object.x, y: object.y });
       }
       gestureRef.current = {
@@ -584,7 +590,7 @@ export function CanvasStage({
         current: new Map(original),
       };
     },
-    [canEdit, view.comments, view.elements, view.strokes],
+    [canEdit],
   );
 
   const onElementPress = useCallback(
@@ -636,7 +642,13 @@ export function CanvasStage({
         beginGroupGesture(selected, event);
         return;
       }
-      beginObjectGesture("elements", id, view.elements.get(id), event, corner);
+      beginObjectGesture(
+        "elements",
+        id,
+        gestureView.current.elements.get(id),
+        event,
+        corner,
+      );
     },
     [
       beginGroupGesture,
@@ -646,7 +658,6 @@ export function CanvasStage({
       objectLimit,
       ui,
       undo,
-      view.elements,
     ],
   );
 
