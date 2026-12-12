@@ -241,7 +241,8 @@ interface TieTieYDocRoot {
 | `GET /api/config` | 公开实例运行参数 | `200 OK`<br>`{ "ephemeralStorage": false, "roomIdleTtlDays": 30, "emptyRoomTtlHours": 24, "maxObjectsSoftCap": 500, "maxRoomStorageBytes": 4194304, "maxConnectionsPerRoom": 40, "schemaVersion": 1 }` | `roomIdleTtlDays` 反映实际生效配置（`0` 表示关闭自动清理），`ephemeralStorage` 启用演示站提示。禁止暴露内部路径或密钥 |
 | `GET /healthz` | 存活探针 | `200 OK` `{ "status": "ok" }` | 进程存活即返回 `200` |
 | `GET /readyz` | 就绪探针 | `200 OK` `{ "status": "ready", "activeRooms": 12 }` | 停机中（`shuttingDown=true`）或 SQLite 探活失败返回 `503` |
-| `GET /` · `GET /r/:roomId` | 前端 SPA 路由 | `200 OK` 返回 `index.html` | `/r/:roomId` 由前端拉取 `GET /api/rooms/:roomId` 判断进入白板或展示「房间不存在或已过期」页 |
+| `GET /` · `GET /r/:roomId` | 前端 SPA 路由 | `200 OK` 返回 `index.html`，`Cache-Control: no-store` | 直接访问标准邀请路径时，向 `Sec-Fetch-Dest: document` 的 GET 响应添加同源 `Link` 预加载提示，并行请求实例配置和房间信息。预加载沿用网页的 fetch 凭据模式。前端继续依据房间查询结果决定是否进入白板。响应头含房间路径，代理须沿用响应头脱敏规则。 |
+| `GET /assets/*` | 构建产物 | 按 `Accept-Encoding` 返回 Brotli、gzip 或原文件，带 `Vary: Accept-Encoding` | Vite 将第三方依赖与应用入口分开打包，为 JS 和 CSS 生成体积更小的压缩副本。带构建哈希的 JS 和 CSS 缓存一年。更新界面时，浏览器可复用哈希未变的依赖。直接请求压缩副本返回 `404`。 |
 
 ### 4.2 WebSocket 握手门禁与 Close Code 契约（`WS /ws/:roomId`）
 
@@ -250,7 +251,8 @@ interface TieTieYDocRoot {
 1. **HTTP Upgrade 前安全门禁（不升级连接）**：
    - **Origin 校验**：`req.headers.origin` 必须精确匹配 `ALLOWED_ORIGINS` 白名单；缺失或不匹配直接返回 HTTP `403 Forbidden` 并关闭 TCP。
    - **源 IP 握手频控**：按归一 IP（IPv4 或 IPv6 `/64`）校验令牌桶（默认 30/min，突发 10）；超限直接返回 HTTP `429 Too Many Requests`。
-2. **WS Upgrade 后业务门禁（在加载或创建任何 `Y.Doc` 前、且在同一同步事件循环 tick 内完成以下 5 项检验，确保浏览器前端可靠获取业务 Close Code 而非笼统的 `1006`）**：
+2. **WS Upgrade 后业务门禁（在加载或创建任何 `Y.Doc` 前、且在同一同步事件循环 tick 内完成以下检验，确保浏览器前端可靠获取业务 Close Code 而非笼统的 `1006`）**：
+   - 网页和服务端在每次连接时检查 `permessage-deflate`。协商失败时服务端以 `1008 PROTOCOL_ERROR` 关闭连接，网页停止同步。代理需保留 WebSocket 扩展协商头。
    - 进程正在优雅停机 → 立即 `ws.close(1001, 'SERVER_SHUTDOWN')`；
    - `roomId` 格式不匹配 `^[A-Za-z0-9_-]{16,64}$`，或 SQLite 中房间不存在/已超过有效 TTL（且当前无内存活跃连接）→ 立即 `ws.close(4404, 'ROOM_NOT_FOUND')`（**严禁自动建房**，且不查库短路非法格式）；
    - 当前 `ipKey` 跨房全局并发连接数已达 `32`（`IP_GLOBAL_CONN_LIMIT`），或 `(roomId, ipKey)` 并发连接数已达 `8`（`IP_ROOM_CONN_LIMIT`）→ 立即 `ws.close(4429, reason)`；
@@ -290,6 +292,14 @@ interface TieTieYDocRoot {
 | `0x05` | `SYNC_ACK` | Server → Client | `[0x05][ackedSeq: varUint][serverTimeMs: varUint]`<br>对 C→S `clientSeq ≥ 1` 写批次的接收确认帧 |
 | `0x06` | `CURSOR` | 双向 | `[0x06][clientId: varUint][baseClock: varUint][clock: varUint][x × 10: varInt][y × 10: varInt]`，最多 28 字节。坐标为世界坐标的十分之一单位，保留一位小数。 |
 
+#### 首次同步压缩
+
+当新访客的 Yjs 状态向量为空时，同一在线文档可复用已编码的 SyncStep2 正文。每个网关只保留一份，最大 1 MiB，生成 500 ms 后释放。原文档开始事务、销毁或网关关闭时立即清除。非空向量仍逐次计算差量。每条连接独立分片和压缩。网页在初始化时构建白板视图，之后跳过未改变任何共享类型的 Yjs 事务。
+
+每条连接上，服务端对第一个 SyncStep1 的响应启用 WebSocket 压缩。先将 SyncStep2 按现有规则分片，再用 zlib 等级 5 逐帧压缩达到 4,096 字节的消息。浏览器在触发 `message` 事件前解压，网页照常校验并重组分片。服务端对该连接的后续快照、增量、光标和控制消息均关闭发送压缩。
+
+双向均启用 `no_context_takeover`，每条消息独立压缩。浏览器决定上行消息是否压缩，服务端对解压后的单条消息仍执行 65,536 字节上限。Yjs 编码、写入确认和 SQLite 存储格式保持不变。部署时同步更新网页和服务端。
+
 #### 光标与选区
 
 - 连接建立、身份或选区改变、光标离开画布时发送完整 `0x02`。连续移动时每 83 ms 合并一次指针事件，发送绝对坐标。持续移动期间每隔约 15 秒刷新完整状态，空闲时由 Yjs Awareness 续期。
@@ -310,7 +320,7 @@ interface TieTieYDocRoot {
 - **服务端接收与安全护栏**：
   - **`ChunkReassembler`**：单连接同时仅允许 **1 个**未完成上行重组流；首片校验 `totalBytes ≤ 4,259,840`、`totalChunks ≤ 72`、`chunkIndex === 0`；后续片校验同 `transferId`、`chunkIndex` 严格递增、总字节精确匹配；单流超时 **10 s** 释放缓冲并以 `1008 PROTOCOL_ERROR` 关闭连接。
   - **提交前校验**。每个写批次按房间串行处理。在从最新已接受快照构造的临时 Y.Doc 上应用完整更新，检查 pendingStructs 与 pendingDs 均为空，并校验容量。解码或依赖校验失败时销毁临时文档，返回 1008。通过后在同一同步调用中提交至 room.doc，再入队、广播并 ACK；使用磁盘预留的回收事务按下文先提交 SQLite，再更新内存并确认。
-  - **连续写入的校验副本**。全进程共用一个副本槽位。写入成功且快照不超过 1 MiB 时，保留该快照和对应的临时 Y.Doc，供同一在线文档的下一批写入取用。取用时清空槽位，每批独立执行全部校验。校验失败即销毁本批副本。切换写入房间、在线文档另有变更、最后一个连接离开或空闲 500 ms 后释放副本。再次写入时从在线文档重建。
+  - **连续写入的校验副本**。全进程共用一个副本槽位。写入成功且快照不超过 1 MiB 时，保留该快照和对应的临时 Y.Doc，供同一在线文档的下一批写入取用。新访客的空更新和重复更新通过校验后，若快照字节完全一致，沿用同一规则保留副本，跳过在线文档写入和持久化入队。取用时清空槽位，每批独立执行全部校验。校验失败即销毁本批副本。切换写入房间、在线文档另有变更、最后一个连接离开或空闲 500 ms 后释放副本。再次写入时从在线文档重建。
   - **下行背压控制**：每次 `ws.send()` 前检查 `ws.bufferedAmount`；若超过 `MAX_WS_BUFFERED_BYTES`（默认 `8,388,608` bytes = 8 MB），立即 `ws.terminate()` 释放慢消费者连接的内存占用。
 
 #### 4 MB / 全站容量影子校验与单人可恢复满态时序

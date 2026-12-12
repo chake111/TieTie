@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { randomUUID, randomInt } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -121,8 +122,42 @@ try {
   );
   const html = await page.text();
   const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1];
+  const style = /href="(\/assets\/[^"]+\.css)"/.exec(html)?.[1];
   assert.ok(asset);
-  assert.match((await get(asset)).headers.get("content-type"), /javascript/);
+  assert.ok(style);
+  const modules = Array.from(
+    html.matchAll(/rel="modulepreload"[^>]*href="(\/assets\/[^"]+\.js)"/g),
+    (match) => match[1],
+  );
+  assert.ok(modules.some((path) => path.startsWith("/assets/vendor-")));
+  assert.equal(page.headers.get("cache-control"), "no-store");
+  for (const [path, mime] of [
+    [asset, /javascript/],
+    ...modules.map((path) => [path, /javascript/]),
+    [style, /text\/css/],
+  ]) {
+    const original = await get(path, 200, {
+      headers: { "Accept-Encoding": "identity" },
+    });
+    assert.equal(original.headers.get("content-encoding"), null);
+    const cache = original.headers.get("cache-control");
+    assert.match(cache ?? "", /\bmax-age=31536000\b/);
+    assert.match(cache ?? "", /\bimmutable\b/);
+    const bytes = Buffer.from(await original.arrayBuffer());
+    for (const encoding of ["br", "gzip"]) {
+      const variant = await get(path, 200, {
+        headers: { "Accept-Encoding": encoding },
+      });
+      assert.equal(variant.headers.get("content-encoding"), encoding);
+      assert.equal(variant.headers.get("cache-control"), cache);
+      assert.match(variant.headers.get("content-type"), mime);
+      assert.match(variant.headers.get("vary"), /accept-encoding/i);
+      const length = Number(variant.headers.get("content-length"));
+      assert.ok(length > 0 && length < bytes.length);
+      // fetch decodes the negotiated representation before exposing the body.
+      assert.ok(Buffer.from(await variant.arrayBuffer()).equals(bytes));
+    }
+  }
   await get(asset, 412, { headers: { "If-Match": '"older-build"' } });
   const range = await get(asset, 416, {
     headers: { Range: "bytes=999999999-" },
@@ -130,7 +165,14 @@ try {
   assert.match(range.headers.get("content-range"), /^bytes \*\/\d+$/);
   assert.deepEqual(await range.json(), { code: "REQUEST_ERROR" });
   const id = randomUUID().replaceAll("-", "");
-  assert.equal(await (await get("/r/" + id)).text(), html);
+  const invitation = await get("/r/" + id, 200, {
+    headers: { "Sec-Fetch-Dest": "document" },
+  });
+  assert.equal(invitation.headers.get("cache-control"), "no-store");
+  assert.ok(
+    invitation.headers.get("link")?.includes("</api/rooms/" + id + ">"),
+  );
+  assert.equal(await invitation.text(), html);
   await get("/api/rooms/" + id + "?check=" + id, 404, {
     headers: { Referer: address + "/r/" + id },
   });

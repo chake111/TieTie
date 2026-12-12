@@ -149,6 +149,9 @@ it("rejects missing structs and missing delete dependencies without changing the
         ),
       );
       expect(manager.applyUpdate(room, update)).toBeUndefined();
+      // A duplicate may reuse the shadow, but must not enqueue a second
+      // write or mask the missing dependencies checked below.
+      expect(manager.applyUpdate(room, update)).toBeUndefined();
     } finally {
       accepted.destroy();
     }
@@ -283,6 +286,12 @@ it("releases the shared validation shadow on an idle gap or a room switch", () =
     const first = append();
     expect(manager.applyUpdate(a.room, first)).toBeUndefined();
     vi.advanceTimersByTime(300);
+    // A fresh peer's SyncStep2 contains no updates for the server.
+    const empty = Y.encodeStateAsUpdate(source, Y.encodeStateVector(source));
+    expect(manager.applyUpdate(a.room, empty)).toBeUndefined();
+    expect(destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300);
+    expect(destroy).not.toHaveBeenCalled();
     expect(manager.applyUpdate(a.room, append())).toBeUndefined();
     vi.advanceTimersByTime(300);
     expect(destroy).not.toHaveBeenCalled();

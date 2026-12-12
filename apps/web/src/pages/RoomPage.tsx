@@ -134,8 +134,10 @@ export function RoomPage({
       });
       setReactions(index.snapshot);
       setBursts([]);
-      function updateView(): void {
-        if (abort.signal.aborted) return;
+      function updateView(transaction?: Y.Transaction): void {
+        // A new peer's empty sync reply still fires afterTransaction.
+        // The initial call has no transaction and must build the view.
+        if (abort.signal.aborted || transaction?.changed.size === 0) return;
         const view = normalizeRoom(roots);
         const selected = ui.getState().selected;
         if (selected?.kind === "objects") {

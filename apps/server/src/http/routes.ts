@@ -1,8 +1,9 @@
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type Database from "better-sqlite3";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import fastifyStatic from "@fastify/static";
-import { ErrorCode, type InstanceConfig } from "@tietie/shared";
+import { ErrorCode, isRoomId, type InstanceConfig } from "@tietie/shared";
 import { hashRoomIdForLog } from "../logger.js";
 import type { RoomManager } from "../rooms/room-manager.js";
 import type { createIpKey } from "../security/ip-key.js";
@@ -75,16 +76,62 @@ export function registerRoutes(
     },
   );
 
-  const webRoot = fileURLToPath(new URL("../../../web/dist/", import.meta.url));
+  registerWebRoutes(
+    app,
+    fileURLToPath(new URL("../../../web/dist/", import.meta.url)),
+  );
+}
+
+export function registerWebRoutes(app: FastifyInstance, webRoot: string): void {
   app.register(fastifyStatic, {
     root: webRoot,
-    prefix: "/assets/",
     serve: false,
+    cacheControl: false,
   });
-  app.get<{ Params: { "*": string } }>("/assets/*", (req, reply) =>
-    reply.sendFile(req.params["*"], `${webRoot}/assets`),
-  );
-  for (const url of ["/", "/r/:roomId"]) {
-    app.get(url, (_request, reply) => reply.sendFile("index.html"));
-  }
+  app.register(async (assets) => {
+    assets.addHook("onRequest", async (request) => {
+      const accept = request.headers["accept-encoding"];
+      // @fastify/static 11 maps "*" to gzip, even when gzip has an explicit q=0.
+      if (accept?.includes("*") && /(?:^|,)\s*gzip\s*(?:;|,|$)/i.test(accept)) {
+        const explicitBr = /(?:^|,)\s*br\s*(?:;|,|$)/i.test(accept);
+        request.headers["accept-encoding"] = accept.replaceAll(
+          "*",
+          explicitBr ? "identity" : "br",
+        );
+      }
+    });
+    await assets.register(fastifyStatic, {
+      root: join(webRoot, "assets"),
+      prefix: "/assets/",
+      decorateReply: false,
+      // Register only original files. Compressed variants share their public URL.
+      wildcard: false,
+      globIgnore: ["**/*.gz", "**/*.br", "**/*.deflate"],
+      preCompressed: true,
+      setHeaders(reply, path) {
+        if (/-[\w-]{8}\.(?:js|css)(?:\.br|\.gz)?$/.test(path)) {
+          reply.header("cache-control", "public, max-age=31536000, immutable");
+        }
+      },
+    });
+  });
+  app.get("/", (_request, reply) => reply.sendFile("index.html"));
+  app.get<{ Params: { roomId: string } }>("/r/:roomId", (request, reply) => {
+    const { roomId } = request.params;
+    if (
+      request.method === "GET" &&
+      request.headers["sec-fetch-dest"] === "document" &&
+      isRoomId(roomId) &&
+      request.url.split("?", 1)[0] === `/r/${roomId}`
+    ) {
+      // Match RoomPage's default fetch credentials. Only preload relative
+      // same-origin URLs on a direct visit. Keep the HTML response private.
+      const preload = "; rel=preload; as=fetch; crossorigin=anonymous";
+      reply.header(
+        "Link",
+        `</api/config>${preload}, </api/rooms/${roomId}>${preload}`,
+      );
+    }
+    return reply.sendFile("index.html");
+  });
 }

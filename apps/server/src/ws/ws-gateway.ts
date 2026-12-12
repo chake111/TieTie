@@ -13,6 +13,7 @@ import {
   encodeSyncFrames,
   ErrorCode,
   FrameType,
+  hasSnapshotCompression,
   isRoomId,
   MAX_WS_FRAME_BYTES,
   schemaVersion,
@@ -38,12 +39,13 @@ import {
   readAwarenessUpdate,
   type Presence,
 } from "./awareness-state.js";
+import { SnapshotReplies } from "./snapshot-replies.js";
 
 const WS_PATH = "/ws/";
 const PING_INTERVAL_MS = 5_000;
 const PONG_DEADLINE_MS = 12_000;
 const SHUTDOWN_GRACE_MS = 1_000;
-const SERVER_BUILD_ID = "tietie-sync-1";
+const SERVER_BUILD_ID = "tietie-sync-2";
 
 interface Session {
   readonly id: number;
@@ -92,9 +94,16 @@ export class WsGateway {
   readonly #wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_WS_FRAME_BYTES,
-    perMessageDeflate: false,
+    perMessageDeflate: {
+      serverNoContextTakeover: true,
+      clientNoContextTakeover: true,
+      threshold: 4_096,
+      zlibDeflateOptions: { level: 5 },
+      concurrencyLimit: 4,
+    },
   });
   readonly #sessions = new Map<object, Session>();
+  readonly #snapshots: SnapshotReplies;
   #nextId = 0;
   #transferId = 0;
   #siteStorageAnnounced = false;
@@ -109,11 +118,13 @@ export class WsGateway {
     private readonly ipKey: ReturnType<typeof createIpKey>,
     private readonly limits: RateLimits,
   ) {
+    this.#snapshots = new SnapshotReplies(clock);
     server.on("upgrade", this.#upgrade);
   }
 
   close(): Promise<void> {
     this.#closing ??= new Promise((resolve) => {
+      this.#snapshots.clear();
       for (const socket of this.#wss.clients) {
         const session = this.#sessions.get(socket);
         if (session)
@@ -185,6 +196,11 @@ export class WsGateway {
     // ws already closes the transport for invalid framing, including 1009.
     socket.on("error", () => {});
     try {
+      if (!hasSnapshotCompression(socket.extensions)) {
+        this.#logRejection(roomId, WsCloseCode.PROTOCOL_ERROR);
+        socket.close(WsCloseCode.PROTOCOL_ERROR, ErrorCode.PROTOCOL_ERROR);
+        return;
+      }
       const result = this.rooms.connect(roomId, socket, ipKey);
       if (!result.ok) {
         const close = WsCloseCode[result.code];
@@ -314,9 +330,8 @@ export class WsGateway {
         throw new RangeError("Invalid handshake sequence");
       this.#sendSync(
         session,
-        encoding.encode((encoder) =>
-          sync.writeSyncStep2(encoder, session.room.doc, data),
-        ),
+        this.#snapshots.encode(session.room.doc, data),
+        !session.receivedStep1,
       );
       if (session.receivedStep1) {
         try {
@@ -454,14 +469,14 @@ export class WsGateway {
     return encodeSyncFrames(payload, 0, this.#transferId);
   }
 
-  #sendSync(session: Session, payload: Uint8Array): void {
-    this.#sendFrames(session, this.#syncFrames(payload));
+  #sendSync(session: Session, payload: Uint8Array, compress = false): void {
+    this.#sendFrames(session, this.#syncFrames(payload), compress);
   }
 
-  #sendFrames(session: Session, frames: Uint8Array[]): void {
+  #sendFrames(session: Session, frames: Uint8Array[], compress = false): void {
     // Queue all slices of one message synchronously before the next message.
     for (const frame of frames) {
-      if (!this.#sendBinary(session, frame)) break;
+      if (!this.#sendBinary(session, frame, compress)) break;
     }
   }
 
@@ -469,7 +484,7 @@ export class WsGateway {
     this.#sendBinary(session, encodeFrame(frame));
   }
 
-  #sendBinary(session: Session, bytes: Uint8Array): boolean {
+  #sendBinary(session: Session, bytes: Uint8Array, compress = false): boolean {
     if (session.closing || session.socket.readyState !== WebSocket.OPEN)
       return false;
     if (session.socket.bufferedAmount > this.config.maxWsBufferedBytes) {
@@ -483,7 +498,8 @@ export class WsGateway {
       });
       return false;
     }
-    session.socket.send(bytes);
+    // ws defaults to compression on every send once the extension is active.
+    session.socket.send(bytes, { compress });
     return true;
   }
 

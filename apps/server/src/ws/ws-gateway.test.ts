@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -71,6 +72,10 @@ async function fixture(clock: Clock = systemClock) {
     options: WebSocket.ClientOptions = { origin: ORIGIN },
   ) {
     const socket = new WebSocket(`${base}/ws/${id}`, options);
+    let transport: Socket | undefined;
+    socket.once("upgrade", (response) => {
+      transport = response.socket;
+    });
     sockets.push(socket);
     socket.on("error", () => {});
     const frames: ProtocolFrame[] = [];
@@ -86,7 +91,12 @@ async function fixture(clock: Clock = systemClock) {
       }),
       () => undefined,
     );
-    return { socket, frames, closed };
+    return {
+      socket,
+      frames,
+      closed,
+      receivedBytes: () => transport?.bytesRead ?? 0,
+    };
   }
   async function roomId() {
     const response = await app.inject({ method: "POST", url: "/api/rooms" });
@@ -682,6 +692,8 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
 
     const late = connect(id);
     await ready(late);
+    expect(late.socket.extensions).toContain("permessage-deflate");
+    const beforeFirst = late.receivedBytes();
     sendStep1(late, lateDoc);
     await vi.waitFor(() =>
       expect(
@@ -694,8 +706,26 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
       (frame) => syncType(frame) === sync.messageYjsSyncStep2,
     );
     if (!snapshot) throw new Error("Expected late snapshot");
+    // Compare the same requested content on the wire before applying it.
+    const afterFirst = late.receivedBytes();
+    expect(afterFirst - beforeFirst).toBeGreaterThan(0);
+    expect(afterFirst - beforeFirst).toBeLessThan(snapshot.payload.length / 4);
+    const offset = late.frames.length;
+    sendStep1(late, lateDoc);
+    await vi.waitFor(() =>
+      expect(
+        readSyncFrames(late.frames, offset).some(
+          (frame) => syncType(frame) === sync.messageYjsSyncStep2,
+        ),
+      ).toBe(true),
+    );
+    expect(late.receivedBytes() - afterFirst).toBeGreaterThan(
+      snapshot.payload.length,
+    );
     expect(
-      late.frames.filter((frame) => frame.type === FrameType.SYNC_CHUNK).length,
+      late.frames
+        .slice(0, offset)
+        .filter((frame) => frame.type === FrameType.SYNC_CHUNK).length,
     ).toBeGreaterThan(1);
     applySyncFrame(lateDoc, snapshot);
     expect(
@@ -706,6 +736,16 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
     observed.destroy();
     lateDoc.destroy();
   }
+});
+
+it("rejects missing snapshot compression before sending room data", async () => {
+  const { connect, roomId } = await fixture();
+  const peer = connect(await roomId(), {
+    origin: ORIGIN,
+    perMessageDeflate: false,
+  });
+  expect(await peer.closed).toEqual({ code: 1008, reason: "PROTOCOL_ERROR" });
+  expect(peer.frames).toHaveLength(0);
 });
 
 it("closes oversized messages, out-of-order fragments and rejected writes without ACK", async () => {

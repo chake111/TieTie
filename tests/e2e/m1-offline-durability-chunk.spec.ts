@@ -226,11 +226,35 @@ test("reassembles offline writes and a fresh snapshot exceeding 64 KiB", async (
     const chunks = large(wire.sent.slice(sentBefore), true);
     await waitForAck(wire, lastWrite(chunks), acksBefore);
     await withGuest(browser, baseURL, async (fresh) => {
+      // Observe the native handshake through Caddy, without routing this socket.
+      await fresh.addInitScript(() => {
+        window.WebSocket = new Proxy(window.WebSocket, {
+          construct(Native, args) {
+            const socket = Reflect.construct(Native, args) as WebSocket;
+            socket.addEventListener("open", () => {
+              document.documentElement.dataset.wsExtensions = socket.extensions;
+            });
+            return socket;
+          },
+        });
+      });
       const inbound = watchFrames(fresh);
       await openBoard(fresh, room);
       await expect
         .poll(() => large(inbound.received, false).length)
         .toBeGreaterThanOrEqual(2);
+      const deflate = await fresh.evaluate(() =>
+        document.documentElement.dataset.wsExtensions
+          ?.split(",")
+          .map((extension) => extension.split(";").map((part) => part.trim()))
+          .find(([name]) => name === "permessage-deflate"),
+      );
+      expect(deflate).toEqual(
+        expect.arrayContaining([
+          "server_no_context_takeover",
+          "client_no_context_takeover",
+        ]),
+      );
       await expect(notes(fresh).locator(".note-text")).toHaveText(bodies);
     });
     await expect(notes(a).locator(".note-text")).toHaveText(bodies);

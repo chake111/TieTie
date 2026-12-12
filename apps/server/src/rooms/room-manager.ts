@@ -266,7 +266,12 @@ export class RoomManager {
         return ErrorCode.PROTOCOL_ERROR;
       }
       const snapshot = Y.encodeStateAsUpdate(candidate);
-      if (Buffer.compare(before, snapshot) === 0) return undefined;
+      if (Buffer.compare(before, snapshot) === 0) {
+        // Fresh peers send an empty SyncStep2. Keep the validated shadow
+        // for the next join without touching the live doc or the write queue.
+        this.#retainBase(current.doc, candidate, snapshot);
+        return undefined;
+      }
 
       const full = current.fullStorageBytes !== undefined;
       const limit = this.#config.instance.maxRoomStorageBytes;
@@ -329,17 +334,7 @@ export class RoomManager {
         if (siteFull || this.siteStorageFull) this.#siteBlocked = true;
         this.#scheduleReclaim(current.id, 0);
       }
-      if (snapshot.byteLength <= MAX_WARM_SHADOW_BYTES) {
-        this.#validationBase = {
-          doc: current.doc,
-          shadow: candidate,
-          snapshot,
-          cancel: this.#clock.setTimeout(
-            () => this.#invalidateBase(current.doc),
-            WARM_SHADOW_IDLE_MS,
-          ),
-        };
-      }
+      this.#retainBase(current.doc, candidate, snapshot);
       return undefined;
     } finally {
       if (this.#validationBase?.shadow !== candidate) candidate.destroy();
@@ -562,6 +557,19 @@ export class RoomManager {
     return metadata.lastActiveAt < this.#clock.now() - ttlMs
       ? undefined
       : metadata;
+  }
+
+  #retainBase(doc: Y.Doc, shadow: Y.Doc, snapshot: Uint8Array): void {
+    if (snapshot.byteLength > MAX_WARM_SHADOW_BYTES) return;
+    this.#validationBase = {
+      doc,
+      shadow,
+      snapshot,
+      cancel: this.#clock.setTimeout(
+        () => this.#invalidateBase(doc),
+        WARM_SHADOW_IDLE_MS,
+      ),
+    };
   }
 
   #takeBase(doc: Y.Doc) {

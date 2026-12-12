@@ -15,6 +15,8 @@ import { SyncClient, type SyncSocket } from "./sync-client";
 
 class SocketStub implements SyncSocket {
   binaryType: BinaryType = "blob";
+  extensions =
+    "permessage-deflate; server_no_context_takeover; client_no_context_takeover";
   readyState: number = WebSocket.CONNECTING;
   onopen: SyncSocket["onopen"] = null;
   onmessage: SyncSocket["onmessage"] = null;
@@ -139,6 +141,18 @@ function addNote(doc: Y.Doc, id: string, content = "") {
     ]),
   );
 }
+
+it("stops before requesting a snapshot without WebSocket compression", () => {
+  const { client, socket, onStatus } = fixture();
+  client.start();
+  socket().extensions = "";
+  socket().open();
+  expect(socket().sent).toHaveLength(0);
+  expect(socket().readyState).toBe(WebSocket.CLOSED);
+  expect(onStatus).toHaveBeenLastCalledWith(
+    expect.objectContaining({ state: "REJECTED", issue: "PROTOCOL_ERROR" }),
+  );
+});
 
 it("enables compact cursors only for a connection with a positive handshake", () => {
   const { client, socket } = fixture();
