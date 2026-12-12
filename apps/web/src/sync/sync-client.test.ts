@@ -142,16 +142,25 @@ function addNote(doc: Y.Doc, id: string, content = "") {
   );
 }
 
-it("stops before requesting a snapshot without WebSocket compression", () => {
-  const { client, socket, onStatus } = fixture();
+it("resumes sync when a reconnect no longer negotiates compression", () => {
+  const { client, socket } = fixture();
   client.start();
+  socket().open();
+  socket().ready();
+  socket().serverClose(1006);
+  addNote(client.doc, "offline");
+  vi.advanceTimersByTime(500);
   socket().extensions = "";
   socket().open();
-  expect(socket().sent).toHaveLength(0);
-  expect(socket().readyState).toBe(WebSocket.CLOSED);
-  expect(onStatus).toHaveBeenLastCalledWith(
-    expect.objectContaining({ state: "REJECTED", issue: "PROTOCOL_ERROR" }),
-  );
+  socket().ready();
+  socket().requestDiff();
+  expect(syncSequences(socket())).toEqual([0, 1]);
+  expect(client.status.hasUnsyncedChanges).toBe(true);
+  socket().ack(1);
+  expect(client.status).toMatchObject({
+    state: "CONNECTED",
+    hasUnsyncedChanges: false,
+  });
 });
 
 it("enables compact cursors only for a connection with a positive handshake", () => {

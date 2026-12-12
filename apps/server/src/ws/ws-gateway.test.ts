@@ -637,6 +637,7 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
   const doc = new Y.Doc();
   const observed = new Y.Doc();
   const lateDoc = new Y.Doc();
+  const plainDoc = new Y.Doc();
   try {
     sendStep1(writer, doc);
     await vi.waitFor(() =>
@@ -731,21 +732,48 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
     expect(
       getRoomRoots(lateDoc).elements.get("note")?.get("text")?.toString(),
     ).toBe(body);
+
+    // The same room can serve compressed and plain peers concurrently.
+    const plain = connect(id, { origin: ORIGIN, perMessageDeflate: false });
+    await ready(plain);
+    expect(plain.socket.extensions).toBe("");
+    const beforePlain = plain.receivedBytes();
+    sendStep1(plain, plainDoc);
+    const uncompressed = await vi.waitFor(() => {
+      const reply = readSyncFrames(plain.frames).find(
+        (frame) => syncType(frame) === sync.messageYjsSyncStep2,
+      );
+      if (!reply) throw new Error("Expected uncompressed snapshot");
+      return reply;
+    });
+    expect(plain.receivedBytes() - beforePlain).toBeGreaterThan(
+      snapshot.payload.length,
+    );
+    expect(
+      plain.frames.filter((frame) => frame.type === FrameType.SYNC_CHUNK)
+        .length,
+    ).toBeGreaterThan(1);
+    applySyncFrame(plainDoc, uncompressed);
+    expect(
+      getRoomRoots(plainDoc).elements.get("note")?.get("text")?.toString(),
+    ).toBe(body);
   } finally {
     doc.destroy();
     observed.destroy();
     lateDoc.destroy();
+    plainDoc.destroy();
   }
 });
 
-it("rejects missing snapshot compression before sending room data", async () => {
+it("keeps the inbound frame limit without WebSocket compression", async () => {
   const { connect, roomId } = await fixture();
   const peer = connect(await roomId(), {
     origin: ORIGIN,
     perMessageDeflate: false,
   });
-  expect(await peer.closed).toEqual({ code: 1008, reason: "PROTOCOL_ERROR" });
-  expect(peer.frames).toHaveLength(0);
+  await ready(peer);
+  peer.socket.send(new Uint8Array(65_537));
+  expect((await peer.closed)?.code).toBe(1009);
 });
 
 it("closes oversized messages, out-of-order fragments and rejected writes without ACK", async () => {

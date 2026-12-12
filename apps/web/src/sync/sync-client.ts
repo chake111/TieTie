@@ -9,7 +9,6 @@ import {
   encodeSyncFrames,
   ErrorCode,
   FrameType,
-  hasSnapshotCompression,
   MAX_SYNC_PAYLOAD_BYTES,
   schemaVersion,
   type ControlMessage,
@@ -21,7 +20,6 @@ import {
 
 export interface SyncSocket {
   binaryType: BinaryType;
-  readonly extensions: string;
   readonly readyState: number;
   onopen: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent) => void) | null;
@@ -188,11 +186,6 @@ export class SyncClient {
     socket.binaryType = "arraybuffer";
     socket.onopen = () => {
       if (this.#socket !== socket) return;
-      // The browser inflates each snapshot slice before dispatching onmessage.
-      if (!hasSnapshotCompression(socket.extensions)) {
-        this.#reject(ErrorCode.PROTOCOL_ERROR);
-        return;
-      }
       this.#state = "HANDSHAKING";
       this.#publish();
     };

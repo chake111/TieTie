@@ -252,7 +252,6 @@ interface TieTieYDocRoot {
    - **Origin 校验**：`req.headers.origin` 必须精确匹配 `ALLOWED_ORIGINS` 白名单；缺失或不匹配直接返回 HTTP `403 Forbidden` 并关闭 TCP。
    - **源 IP 握手频控**：按归一 IP（IPv4 或 IPv6 `/64`）校验令牌桶（默认 30/min，突发 10）；超限直接返回 HTTP `429 Too Many Requests`。
 2. **WS Upgrade 后业务门禁（在加载或创建任何 `Y.Doc` 前、且在同一同步事件循环 tick 内完成以下检验，确保浏览器前端可靠获取业务 Close Code 而非笼统的 `1006`）**：
-   - 网页和服务端在每次连接时检查 `permessage-deflate`。协商失败时服务端以 `1008 PROTOCOL_ERROR` 关闭连接，网页停止同步。代理需保留 WebSocket 扩展协商头。
    - 进程正在优雅停机 → 立即 `ws.close(1001, 'SERVER_SHUTDOWN')`；
    - `roomId` 格式不匹配 `^[A-Za-z0-9_-]{16,64}$`，或 SQLite 中房间不存在/已超过有效 TTL（且当前无内存活跃连接）→ 立即 `ws.close(4404, 'ROOM_NOT_FOUND')`（**严禁自动建房**，且不查库短路非法格式）；
    - 当前 `ipKey` 跨房全局并发连接数已达 `32`（`IP_GLOBAL_CONN_LIMIT`），或 `(roomId, ipKey)` 并发连接数已达 `8`（`IP_ROOM_CONN_LIMIT`）→ 立即 `ws.close(4429, reason)`；
@@ -296,9 +295,9 @@ interface TieTieYDocRoot {
 
 当新访客的 Yjs 状态向量为空时，同一在线文档可复用已编码的 SyncStep2 正文。每个网关只保留一份，最大 1 MiB，生成 500 ms 后释放。原文档开始事务、销毁或网关关闭时立即清除。非空向量仍逐次计算差量。每条连接独立分片和压缩。网页在初始化时构建白板视图，之后跳过未改变任何共享类型的 Yjs 事务。
 
-每条连接上，服务端对第一个 SyncStep1 的响应启用 WebSocket 压缩。先将 SyncStep2 按现有规则分片，再用 zlib 等级 5 逐帧压缩达到 4,096 字节的消息。浏览器在触发 `message` 事件前解压，网页照常校验并重组分片。服务端对该连接的后续快照、增量、光标和控制消息均关闭发送压缩。
+WebSocket 压缩按连接协商。协商成功时，服务端仅对第一个 SyncStep1 的响应启用 `permessage-deflate`。先将 SyncStep2 按现有规则分片，再用 zlib 等级 5 逐帧压缩达到 4,096 字节的消息。浏览器在触发 `message` 事件前解压。未协商此扩展时，服务端直接发送原始分片。两条路径共用分片校验、重组和确认逻辑。后续快照、增量、光标和控制消息均按原始字节发送。
 
-双向均启用 `no_context_takeover`，每条消息独立压缩。浏览器决定上行消息是否压缩，服务端对解压后的单条消息仍执行 65,536 字节上限。Yjs 编码、写入确认和 SQLite 存储格式保持不变。部署时同步更新网页和服务端。
+协商压缩时双向启用 `no_context_takeover`，每条消息独立压缩。浏览器决定上行消息是否压缩。服务端对解压后的消息和原始消息均执行 65,536 字节上限。Yjs 编码、写入确认和 SQLite 存储格式保持不变。部署时同步更新网页和服务端。
 
 #### 光标与选区
 

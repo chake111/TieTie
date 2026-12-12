@@ -13,7 +13,6 @@ import {
   encodeSyncFrames,
   ErrorCode,
   FrameType,
-  hasSnapshotCompression,
   isRoomId,
   MAX_WS_FRAME_BYTES,
   schemaVersion,
@@ -196,11 +195,6 @@ export class WsGateway {
     // ws already closes the transport for invalid framing, including 1009.
     socket.on("error", () => {});
     try {
-      if (!hasSnapshotCompression(socket.extensions)) {
-        this.#logRejection(roomId, WsCloseCode.PROTOCOL_ERROR);
-        socket.close(WsCloseCode.PROTOCOL_ERROR, ErrorCode.PROTOCOL_ERROR);
-        return;
-      }
       const result = this.rooms.connect(roomId, socket, ipKey);
       if (!result.ok) {
         const close = WsCloseCode[result.code];
@@ -498,7 +492,8 @@ export class WsGateway {
       });
       return false;
     }
-    // ws defaults to compression on every send once the extension is active.
+    // Opt in only for the first snapshot. ws sends plain frames when the
+    // connection did not negotiate permessage-deflate.
     session.socket.send(bytes, { compress });
     return true;
   }

@@ -13,14 +13,6 @@ export const FrameType = {
 } as const;
 
 export const CURSOR_QUERY = "cursor=1";
-
-// Browsers include extension parameters, while ws exposes names only.
-export function hasSnapshotCompression(extensions: string): boolean {
-  return extensions
-    .split(",")
-    .some((value) => value.split(";", 1)[0]?.trim() === "permessage-deflate");
-}
-
 export const MAX_WS_FRAME_BYTES = 65_536;
 export const MAX_AWARENESS_FRAME_BYTES = 16_384;
 export const MAX_CONTROL_FRAME_BYTES = 4_096;
