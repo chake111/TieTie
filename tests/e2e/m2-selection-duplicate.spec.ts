@@ -15,6 +15,7 @@ import {
   openBoard,
   stage,
   test,
+  watchFrames,
   withGuest,
 } from "./helpers/board";
 
@@ -222,14 +223,29 @@ test("shows all 500 selected notes to both an online peer and a newly joined pee
   await seedNotes(a, 500);
   await expect(notes(a)).toHaveCount(500);
   await withGuest(browser, baseURL, async (b) => {
+    const wire = watchFrames(b);
     await openBoard(b, room);
     await expect(notes(b)).toHaveCount(500);
     await a.keyboard.press("Control+a");
     await expect(a.locator(".layer-elements .is-selected")).toHaveCount(500);
     await expect(b.locator(".remote-selection")).toHaveCount(500);
+    const offset = wire.received.length;
+    await a.mouse.move(340, 280);
+    await expect
+      .poll(() =>
+        wire.received
+          .slice(offset)
+          .some((frame) => frame.type === FrameType.CURSOR),
+      )
+      .toBe(true);
+    await expect(b.locator(".remote-selection")).toHaveCount(500);
     await withGuest(browser, baseURL, async (fresh) => {
       await openBoard(fresh, room);
       await expect(fresh.locator(".remote-selection")).toHaveCount(500);
+      await expect(fresh.locator(".remote-cursor")).toHaveCount(1);
+      await a.keyboard.press("Escape");
+      await expect(fresh.locator(".remote-selection")).toHaveCount(0);
+      await expect(b.locator(".remote-selection")).toHaveCount(0);
     });
   });
 });

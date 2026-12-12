@@ -12,6 +12,7 @@ import {
   MAX_SYNC_PAYLOAD_BYTES,
   schemaVersion,
   type ControlMessage,
+  type CursorFrame,
   type SyncFrame,
   type TimeoutScheduler,
   WsCloseCode,
@@ -64,6 +65,7 @@ interface SyncClientOptions {
   onStatus?: (status: SyncStatus) => void;
   onRecovery?: (reason: RecoveryReason, doc: Y.Doc) => void;
   onAwareness?: (payload: Uint8Array) => void;
+  onCursor?: (frame: CursorFrame) => void;
 }
 
 interface OutboundSync {
@@ -85,6 +87,7 @@ export class SyncClient {
   readonly #outbox: OutboundSync[] = [];
   #doc = new Y.Doc();
   #socket: SyncSocket | undefined;
+  #cursorFrames = false;
   #cancelRetry: (() => void) | undefined;
   #retryAttempt = 0;
   #state: SyncState = "OFFLINE";
@@ -147,6 +150,11 @@ export class SyncClient {
     if (!socket || this.#state !== "CONNECTED") return false;
     const frame = encodeFrame({ type: FrameType.AWARENESS, payload });
     return this.#sendBytes(socket, frame);
+  }
+
+  sendCursor(frame: CursorFrame): boolean {
+    if (!this.#cursorFrames || !this.#socket) return false;
+    return this.#sendBytes(this.#socket, encodeFrame(frame));
   }
 
   destroy(): void {
@@ -226,6 +234,10 @@ export class SyncClient {
         case FrameType.AWARENESS:
           this.#options.onAwareness?.(frame.payload);
           break;
+        case FrameType.CURSOR:
+          if (!this.#cursorFrames) throw new Error("Unexpected cursor frame");
+          this.#options.onCursor?.(frame);
+          break;
       }
     } catch {
       this.#reject(ErrorCode.PROTOCOL_ERROR);
@@ -237,6 +249,7 @@ export class SyncClient {
       this.#reject("SCHEMA_UNSUPPORTED");
       return;
     }
+    this.#cursorFrames = message.cursorFrames === true;
     this.#requestSnapshot();
     this.#state = "CONNECTED";
     this.#isStorageFull = message.isStorageFull;
@@ -477,6 +490,7 @@ export class SyncClient {
   }
 
   #detachSocket(): void {
+    this.#cursorFrames = false;
     this.#outbox.length = 0;
     this.#lastSentSeq = 0;
     this.#lastAckedSeq = 0;

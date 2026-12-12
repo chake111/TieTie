@@ -12,9 +12,11 @@ import * as sync from "y-protocols/sync";
 import * as Y from "yjs";
 import {
   ChunkReassembler,
+  CURSOR_QUERY,
   decodeFrame,
   encodeFrame,
   encodeSyncFrames,
+  encodeUuidSelection,
   FrameType,
   getRoomRoots,
   SYNC_CHUNK_BYTES,
@@ -794,6 +796,86 @@ function awarenessState(id: number, clock: number, state: unknown) {
   });
 }
 
+it("negotiates cursor frames per socket and replays the latest full selection to late peers", async () => {
+  const { connect, roomId } = await fixture();
+  const id = await roomId();
+  const url = id + "?" + CURSOR_QUERY;
+  const sender = connect(url);
+  const modern = connect(url);
+  const legacy = connect(id);
+  await Promise.all([sender, modern, legacy].map(ready));
+  expect(modern.frames[0]).toMatchObject({ message: { cursorFrames: true } });
+  expect(legacy.frames[0]).not.toMatchObject({
+    message: { cursorFrames: true },
+  });
+  const state = {
+    nickname: "松果",
+    color: "orange",
+    cursor: { x: 1, y: 2 },
+    selection: encodeUuidSelection(
+      Array.from(
+        { length: 500 },
+        (_, index) =>
+          "00000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+      ),
+    ),
+  };
+  const delta = {
+    type: FrameType.CURSOR,
+    clientId: 123,
+    baseClock: 1,
+    clock: 3,
+    cursor: { x: -4.2, y: 200 },
+  } as const;
+  const full = awarenessState(123, 1, state);
+  const moved = awarenessState(123, 3, { ...state, cursor: delta.cursor });
+  const compact = encodeFrame(delta);
+  expect(compact.byteLength).toBeLessThan(20);
+  expect(moved.byteLength).toBeGreaterThan(10_000);
+  sender.socket.send(compact); // no base
+  sender.socket.send(full);
+  await vi.waitFor(() =>
+    expect(modern.frames).toContainEqual(decodeFrame(full)),
+  );
+  modern.socket.send(compact); // another connection's identity
+  sender.socket.send(encodeFrame({ ...delta, baseClock: 2 })); // missed selection update
+  sender.socket.send(encodeFrame({ ...delta, clientId: 124 }));
+  sender.socket.send(compact);
+  sender.socket.send(compact);
+  sender.socket.send(encodeFrame({ ...delta, clock: 2 }));
+  await vi.waitFor(() =>
+    expect(legacy.frames).toContainEqual(decodeFrame(moved)),
+  );
+  const late = connect(url);
+  await ready(late);
+  await vi.waitFor(() =>
+    expect(late.frames).toContainEqual(decodeFrame(moved)),
+  );
+  const cleared = awarenessState(123, 4, { ...state, selection: "" });
+  sender.socket.send(cleared);
+  sender.socket.send(encodeFrame({ ...delta, clock: 5 }));
+  const next = { ...delta, baseClock: 4, clock: 6 };
+  sender.socket.send(encodeFrame(next));
+  sender.socket.close();
+  await sender.closed;
+  const removal = decodeFrame(awarenessState(123, 6, null));
+  await vi.waitFor(() => expect(modern.frames).toContainEqual(removal));
+  expect(modern.frames.filter((f) => f.type === FrameType.CURSOR)).toEqual([
+    delta,
+    next,
+  ]);
+  expect(legacy.frames.some((f) => f.type === FrameType.CURSOR)).toBe(false);
+  await vi.waitFor(() => expect(late.frames).toContainEqual(removal));
+  expect(late.frames.filter((f) => f.type === FrameType.CURSOR)).toEqual([
+    next,
+  ]);
+  expect(legacy.frames).toContainEqual(
+    decodeFrame(
+      awarenessState(123, 6, { ...state, cursor: delta.cursor, selection: "" }),
+    ),
+  );
+});
+
 it("replays Awareness per connection, enforces ownership and broadcasts a removal on close", async () => {
   const { connect, roomId } = await fixture();
   const id = await roomId();
@@ -1215,4 +1297,46 @@ it("silently discards excess awareness but closes excess sync from the same conn
   } finally {
     doc.destroy();
   }
+});
+
+it("shares the awareness allowance with cursors and requires negotiation", async () => {
+  const { clock, advance } = manualClock();
+  const { connect, roomId } = await fixture(clock);
+  const id = await roomId();
+  const url = id + "?" + CURSOR_QUERY;
+  const sender = connect(url);
+  const observer = connect(url);
+  const legacy = connect(id);
+  await Promise.all([sender, observer, legacy].map(ready));
+  const move = (clock: number) =>
+    encodeFrame({
+      type: FrameType.CURSOR,
+      clientId: 111,
+      baseClock: 1,
+      clock,
+      cursor: { x: clock, y: 5 },
+    });
+  legacy.socket.send(move(2));
+  expect(await legacy.closed).toEqual({ code: 1008, reason: "PROTOCOL_ERROR" });
+  sender.socket.send(
+    awarenessState(111, 1, { nickname: "A", color: "orange", selection: "" }),
+  );
+  for (let seq = 2; seq <= 41; seq++) sender.socket.send(move(seq));
+  // A sync reply establishes that the gateway processed the entire burst.
+  const doc = new Y.Doc();
+  try {
+    sendStep1(sender, doc);
+    await vi.waitFor(() => expect(sender.frames).toHaveLength(3));
+  } finally {
+    doc.destroy();
+  }
+  advance(40);
+  sender.socket.send(move(42));
+  await vi.waitFor(() =>
+    expect(observer.frames.at(-1)).toEqual(decodeFrame(move(42))),
+  );
+  expect(
+    observer.frames.filter((f) => f.type === FrameType.CURSOR),
+  ).toHaveLength(40);
+  expect(observer.frames).not.toContainEqual(decodeFrame(move(41)));
 });

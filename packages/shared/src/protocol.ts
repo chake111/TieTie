@@ -1,6 +1,7 @@
 import { fromBase64UrlEncoded, toBase64UrlEncoded } from "lib0/buffer";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
+import { WORLD_MAX, WORLD_MIN } from "./tokens.js";
 
 export const FrameType = {
   SYNC: 0x01,
@@ -8,8 +9,10 @@ export const FrameType = {
   SYNC_CHUNK: 0x03,
   CTRL: 0x04,
   SYNC_ACK: 0x05,
+  CURSOR: 0x06,
 } as const;
 
+export const CURSOR_QUERY = "cursor=1";
 export const MAX_WS_FRAME_BYTES = 65_536;
 export const MAX_AWARENESS_FRAME_BYTES = 16_384;
 export const MAX_CONTROL_FRAME_BYTES = 4_096;
@@ -65,6 +68,7 @@ export type ControlMessage =
       readonly maxRoomStorageBytes: number;
       readonly schemaVersion: number;
       readonly serverBuildId: string;
+      readonly cursorFrames?: true;
     }
   | { readonly type: "ROOM_STORAGE_FULL"; readonly storageBytes: number }
   | { readonly type: "ROOM_WRITABLE" }
@@ -86,9 +90,18 @@ export interface SyncChunkFrame {
   readonly payload: Uint8Array;
 }
 
+export interface CursorFrame {
+  readonly type: typeof FrameType.CURSOR;
+  readonly clientId: number;
+  readonly baseClock: number;
+  readonly clock: number;
+  readonly cursor: { readonly x: number; readonly y: number };
+}
+
 export type ProtocolFrame =
   | SyncFrame
   | SyncChunkFrame
+  | CursorFrame
   | { readonly type: typeof FrameType.AWARENESS; readonly payload: Uint8Array }
   | { readonly type: typeof FrameType.CTRL; readonly message: ControlMessage }
   | {
@@ -122,6 +135,23 @@ function readUint(decoder: decoding.Decoder, min = 0): number {
 function requireBytes(length: number, limit: number): void {
   if (length < 1 || length > limit)
     throw new RangeError("Invalid frame length");
+}
+
+function checkCursor(frame: CursorFrame): CursorFrame {
+  if (
+    uint(frame.clientId) > 0xffff_ffff ||
+    uint(frame.clock) <= uint(frame.baseClock)
+  )
+    throw new RangeError("Invalid cursor clock or client");
+  for (const value of [frame.cursor.x, frame.cursor.y]) {
+    if (
+      !Number.isSafeInteger(value * 10) ||
+      value < WORLD_MIN ||
+      value > WORLD_MAX
+    )
+      throw new RangeError("Invalid cursor coordinate");
+  }
+  return frame;
 }
 
 function validateChunk(chunk: SyncChunkFrame): void {
@@ -168,6 +198,8 @@ function controlMessage(value: unknown): ControlMessage {
         maxRoomStorageBytes: uint(value.maxRoomStorageBytes, 1),
         schemaVersion: uint(value.schemaVersion, 1),
         serverBuildId: value.serverBuildId,
+        ...("cursorFrames" in value &&
+          value.cursorFrames === true && { cursorFrames: true }),
       };
     }
     case "ROOM_STORAGE_FULL":
@@ -207,6 +239,14 @@ export function encodeFrame(frame: ProtocolFrame): Uint8Array<ArrayBuffer> {
     case FrameType.AWARENESS:
       requireBytes(frame.payload.byteLength, MAX_AWARENESS_FRAME_BYTES - 1);
       encoding.writeUint8Array(encoder, frame.payload);
+      break;
+    case FrameType.CURSOR:
+      checkCursor(frame);
+      encoding.writeVarUint(encoder, frame.clientId);
+      encoding.writeVarUint(encoder, frame.baseClock);
+      encoding.writeVarUint(encoder, frame.clock);
+      encoding.writeVarInt(encoder, frame.cursor.x * 10);
+      encoding.writeVarInt(encoder, frame.cursor.y * 10);
       break;
     case FrameType.SYNC_CHUNK:
       validateChunk(frame);
@@ -250,6 +290,29 @@ export function decodeFrame(input: Uint8Array | ArrayBuffer): ProtocolFrame {
     case FrameType.AWARENESS:
       requireBytes(bytes.byteLength - 1, MAX_AWARENESS_FRAME_BYTES - 1);
       return { type, payload: decoding.readTailAsUint8Array(decoder) };
+    case FrameType.CURSOR: {
+      requireBytes(bytes.byteLength, 28);
+      const clientId = readUint(decoder);
+      const baseClock = readUint(decoder);
+      const clock = readUint(decoder);
+      let x: number;
+      let y: number;
+      try {
+        x = decoding.readVarInt(decoder) / 10;
+        y = decoding.readVarInt(decoder) / 10;
+      } catch {
+        throw new RangeError("Invalid cursor coordinates");
+      }
+      if (decoding.hasContent(decoder))
+        throw new RangeError("Unexpected cursor bytes");
+      return checkCursor({
+        type,
+        clientId,
+        baseClock,
+        clock,
+        cursor: { x, y },
+      });
+    }
     case FrameType.SYNC_CHUNK: {
       requireBytes(bytes.byteLength, MAX_SYNC_CHUNK_FRAME_BYTES);
       const chunk = {
@@ -344,7 +407,7 @@ const UUID_BYTES = 16;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]*$/;
-const MAX_ENCODED_SELECTION = Math.ceil(
+export const MAX_ENCODED_SELECTION = Math.ceil(
   (MAX_SELECTION_ITEMS * UUID_BYTES * 4) / 3,
 );
 

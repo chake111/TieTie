@@ -93,7 +93,7 @@ TieTie/
 │   └── shared/                   # 无运行环境依赖，前后端共同引用（含同级 *.test.ts）
 │       └── src/
 │           ├── tokens.ts         # 白名单枚举、默认/最小/最大尺寸、限额常量
-│           ├── protocol.ts       # 二进制帧信封（0x01–0x05）、分片编解码、错误码、WS Close Code
+│           ├── protocol.ts       # 二进制帧信封（0x01–0x06）、分片编解码、错误码、WS Close Code
 │           ├── normalize.ts      # 读时规范化全量纯函数（枚举/几何/点集/标题/昵称/端点）
 │           ├── crdt-schema.ts    # Yjs 根容器键名、扁平表情键编解码、对象计数与连线去重规则
 │           └── unicode.ts        # 码点计数截断、控制/双向覆写字符剥离
@@ -259,6 +259,7 @@ interface TieTieYDocRoot {
 3. **注册连接与 `SESSION_READY` 门禁**：
    - 全部通过后在同一同步 tick 内加载（或复用内存）房间 `Y.Doc`、刷新 `last_active_at`、注册连接，并立即下发首帧：
      `0x04 CTRL { type: "SESSION_READY", isStorageFull, storageBytes, maxRoomStorageBytes, schemaVersion: 1, serverBuildId }`，随后发起 `y-protocols/sync` SyncStep1 双向握手与当前 Awareness 状态广播。
+   - 新版客户端在 WebSocket 地址上加 `?cursor=1`。支持精简光标帧的服务端在该连接的 `SESSION_READY` 中返回 `cursorFrames: true`。每次重连重新协商，任一端缺少支持时沿用 `0x02`。邀请地址保持原样。
    - **客户端状态机**：客户端在 `ws.onopen` 时进入 `HANDSHAKING`，收到 `SESSION_READY` 后校验 `schemaVersion`。版本兼容时进入 `CONNECTED` 并请求服务端快照。收到服务端的状态向量后，客户端从当前文档生成一次 SyncStep2，补齐服务端缺少的改动，随后按序发送新增编辑。版本不兼容时停止写入并提示刷新。
 
 #### 全量 WS Close Code 与客户端行为契约
@@ -287,6 +288,13 @@ interface TieTieYDocRoot {
 | `0x03` | `SYNC_CHUNK` | 双向 | `[0x03][clientSeq: varUint][transferId: varUint][chunkIndex: varUint][totalChunks: varUint][totalBytes: varUint][sliceBytes]`<br>分片发送阈值：`60,000` bytes（确保含头部单帧恒 `≤ 60,128 < 65,536` bytes） |
 | `0x04` | `CTRL` | Server → Client | `[0x04][utf8JsonBytes]`<br>UTF-8 JSON 控制对象（单帧 `≤ 4,096` bytes）：`SESSION_READY` / `ROOM_STORAGE_FULL` / `ROOM_WRITABLE` / `STORAGE_CAPACITY_EXCEEDED` |
 | `0x05` | `SYNC_ACK` | Server → Client | `[0x05][ackedSeq: varUint][serverTimeMs: varUint]`<br>对 C→S `clientSeq ≥ 1` 写批次的接收确认帧 |
+| `0x06` | `CURSOR` | 双向 | `[0x06][clientId: varUint][baseClock: varUint][clock: varUint][x × 10: varInt][y × 10: varInt]`，最多 28 字节。坐标为世界坐标的十分之一单位，保留一位小数。 |
+
+#### 光标与选区
+
+- 连接建立、身份或选区改变、光标离开画布时发送完整 `0x02`。连续移动时每 83 ms 合并一次指针事件，发送绝对坐标。持续移动期间每隔约 15 秒刷新完整状态，空闲时由 Yjs Awareness 续期。
+- `baseClock` 指向该发送方最近一次完整状态的时钟。服务端核对连接归属、基准时钟和递增的 `clock`。两种帧共用 Awareness 限流额度。服务端丢弃缺少对应完整状态或已过期的移动，下一次完整更新可恢复同步。
+- 服务端按接收者协商结果转发。旧版接收者和新入房的成员收到含最新坐标及选区的完整快照。新版接收者复用已缓存的身份和选区，更新坐标、时钟和最后活跃时间，沿用原有的离场清理逻辑。光标和选区仅存在于内存中。
 
 #### `0x05 SYNC_ACK` 语义与持久化边界（支撑离线防护与 AC-9）
 - **触发时刻**：服务端在收到完整 `clientSeq ≥ 1` 的 SyncStep2/Update，且通过格式校验、全站/单房容量校验、成功执行 `Y.applyUpdate(room.doc, update)` 并压入房间 `pendingUpdates` 待落盘队列后，**立即**向发送连接下发 `0x05 SYNC_ACK`（不等待 500–1500 ms 的异步 SQLite 刷盘）。
@@ -296,7 +304,7 @@ interface TieTieYDocRoot {
 
 #### 双向分片、发送端超限与接收护栏
 - **发送端 FIFO 队列与超大离线更新边界**：
-  - 客户端与服务端统一维护严格 FIFO Sync 发送队列：正在发送一条 `0x03 SYNC_CHUNK` 分片序列期间，后续新产生的 `0x01 SYNC` 必须排队等待当前分片发完再按序发出，禁止上行交错乱序；下行 `0x01`/`0x03` 严格 FIFO 串行，允许 `0x02 AWARENESS` / `0x04 CTRL` / `0x05 SYNC_ACK` 交错。
+  - 客户端与服务端统一维护严格 FIFO Sync 发送队列。正在发送一条 `0x03 SYNC_CHUNK` 分片序列期间，后续新产生的 `0x01 SYNC` 必须排队等待当前分片发完再按序发出，禁止上行交错乱序。下行 `0x01`/`0x03` 严格 FIFO 串行，允许 `0x02 AWARENESS` / `0x04 CTRL` / `0x05 SYNC_ACK` / `0x06 CURSOR` 交错。
   - 若待发 Sync 载荷 `≤ 60,000` bytes 发 `0x01`；若 `60,000 < len ≤ 4,259,840`（`4 MiB + 64 KiB` 协议头余量）按 `60,000` bytes 切片发 `0x03`。
   - **发送端超限处理（`len > 4,259,840` bytes）**：若客户端离线累积的 SyncStep2/Update 超过单次协议传输上限无法发出，客户端立即走与 `4413` 相同的本地拒写回同步路径——弹出「离线改动超过房间存储上限未能保存，已回同步至服务端最新状态」、解除对应 `beforeunload` 拦截、销毁脏本地 `Y.Doc`、关闭当前 WS 并以**全新随机 `clientID`** 重新连接拉取权威全量快照（AC-10 覆盖该边界测试）。
 - **服务端接收与安全护栏**：

@@ -7,6 +7,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import * as sync from "y-protocols/sync";
 import {
   ChunkReassembler,
+  CURSOR_QUERY,
   decodeFrame,
   encodeFrame,
   encodeSyncFrames,
@@ -16,6 +17,7 @@ import {
   MAX_WS_FRAME_BYTES,
   schemaVersion,
   WsCloseCode,
+  type CursorFrame,
   type ProtocolFrame,
   type SyncFrame,
 } from "@tietie/shared";
@@ -32,7 +34,9 @@ import {
 } from "../security/rate-limiter.js";
 import {
   encodeAwarenessRemoval,
+  fullPresenceFrame,
   readAwarenessUpdate,
+  type Presence,
 } from "./awareness-state.js";
 
 const WS_PATH = "/ws/";
@@ -41,18 +45,13 @@ const PONG_DEADLINE_MS = 12_000;
 const SHUTDOWN_GRACE_MS = 1_000;
 const SERVER_BUILD_ID = "tietie-sync-1";
 
-interface Presence {
-  clientId: number;
-  clock: number;
-  frame: Uint8Array | undefined;
-}
-
 interface Session {
   readonly id: number;
   readonly socket: WebSocket;
   readonly room: ActiveRoom;
   readonly chunks: ChunkReassembler;
   readonly awarenessBucket: TokenBucket;
+  readonly cursorFrames: boolean;
   readonly syncBucket: TokenBucket;
   presence?: Presence;
   lastSequence: number;
@@ -149,7 +148,7 @@ export class WsGateway {
   }
 
   #upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    const path = request.url?.split("?", 1).at(0);
+    const [path, query] = (request.url ?? "").split("?", 2);
     if (!path?.startsWith(WS_PATH)) {
       rejectUpgrade(socket, "404 Not Found");
       return;
@@ -173,11 +172,16 @@ export class WsGateway {
       return;
     }
     this.#wss.handleUpgrade(request, socket, head, (ws) =>
-      this.#accept(ws, roomId, ipKey),
+      this.#accept(ws, roomId, ipKey, query === CURSOR_QUERY),
     );
   };
 
-  #accept(socket: WebSocket, roomId: string, ipKey: string): void {
+  #accept(
+    socket: WebSocket,
+    roomId: string,
+    ipKey: string,
+    cursorFrames: boolean,
+  ): void {
     // ws already closes the transport for invalid framing, including 1009.
     socket.on("error", () => {});
     try {
@@ -193,6 +197,7 @@ export class WsGateway {
         id: ++this.#nextId,
         socket,
         room,
+        cursorFrames,
         ...this.limits.sessionBuckets(),
         closing: false,
         lastSequence: 0,
@@ -222,6 +227,7 @@ export class WsGateway {
           maxRoomStorageBytes: this.config.instance.maxRoomStorageBytes,
           schemaVersion,
           serverBuildId: SERVER_BUILD_ID,
+          ...(cursorFrames && { cursorFrames: true }),
         },
       });
       this.#sendSync(
@@ -231,8 +237,8 @@ export class WsGateway {
       if (!this.publishSiteStorage() && this.rooms.siteStorageFull)
         this.#sendBinary(session, this.#storageFrame(session, true));
       for (const other of this.#peers(session)) {
-        if (other.presence?.frame)
-          this.#sendBinary(session, other.presence.frame);
+        if (other.presence && !other.presence.isRemoval)
+          this.#sendBinary(session, fullPresenceFrame(other.presence));
       }
       this.logger.info({
         event: "ws_connected",
@@ -255,7 +261,10 @@ export class WsGateway {
       const bytes = rawBytes(data);
       const now = this.clock.now();
       const kind = bytes.at(0);
-      if (kind === FrameType.AWARENESS && session.awarenessBucket.take(now) > 0)
+      if (
+        (kind === FrameType.AWARENESS || kind === FrameType.CURSOR) &&
+        session.awarenessBucket.take(now) > 0
+      )
         return;
       if (
         (kind === FrameType.SYNC || kind === FrameType.SYNC_CHUNK) &&
@@ -282,6 +291,11 @@ export class WsGateway {
         }
         case FrameType.AWARENESS:
           if (!this.#onAwareness(session, frame.payload)) return;
+          break;
+        case FrameType.CURSOR:
+          if (!session.cursorFrames)
+            throw new RangeError("Unexpected cursor frame");
+          if (!this.#onCursor(session, frame, bytes)) return;
           break;
         default:
           throw new RangeError("Unexpected client frame");
@@ -395,17 +409,36 @@ export class WsGateway {
     } else if (
       prior.clientId !== update.clientId ||
       update.clock < prior.clock ||
-      (update.clock === prior.clock && (!update.isRemoval || !prior.frame))
+      (update.clock === prior.clock && (!update.isRemoval || prior.isRemoval))
     ) {
       return false;
     }
     const frame = encodeFrame({ type: FrameType.AWARENESS, payload });
     session.presence = {
-      clientId: update.clientId,
-      clock: update.clock,
+      ...update,
       frame: update.isRemoval ? undefined : frame,
     };
     for (const peer of this.#peers(session)) this.#sendBinary(peer, frame);
+    return true;
+  }
+
+  #onCursor(session: Session, cursor: CursorFrame, bytes: Uint8Array): boolean {
+    const prior = session.presence;
+    // A dropped full update must never attach a cursor to a stale selection.
+    if (
+      !prior?.base ||
+      prior.clientId !== cursor.clientId ||
+      prior.base.clock !== cursor.baseClock ||
+      cursor.clock <= prior.clock
+    )
+      return false;
+    const latest = { ...prior, clock: cursor.clock, cursor, frame: undefined };
+    session.presence = latest;
+    for (const peer of this.#peers(session))
+      this.#sendBinary(
+        peer,
+        peer.cursorFrames ? bytes : fullPresenceFrame(latest),
+      );
     return true;
   }
 
@@ -500,7 +533,7 @@ export class WsGateway {
     session.cancelDeadline?.();
     this.#sessions.delete(session.socket);
     const presence = session.presence;
-    if (presence?.frame) {
+    if (presence && !presence.isRemoval) {
       const frame = encodeFrame({
         type: FrameType.AWARENESS,
         payload: encodeAwarenessRemoval(presence.clientId, presence.clock),

@@ -34,19 +34,26 @@ const read = createRequire(serverPackage)("lib0/decoding") as {
 function watchCursorSamples(page: Page): ReadonlySet<number> {
   const samples = new Set<number>();
   page.on("websocket", (socket) => {
+    let leaderId: number | undefined;
     socket.on("framereceived", ({ payload }) => {
-      if (typeof payload === "string" || payload.at(0) !== FrameType.AWARENESS)
+      if (typeof payload === "string") return;
+      if (payload[0] !== FrameType.AWARENESS && payload[0] !== FrameType.CURSOR)
         return;
       const frame = decodeFrame(payload);
+      if (frame.type === FrameType.CURSOR && frame.clientId === leaderId)
+        samples.add(frame.clock - 1);
       if (frame.type !== FrameType.AWARENESS) return;
       const decoder = read.createDecoder(frame.payload);
       if (read.readVarUint(decoder) !== 1) return;
-      read.readVarUint(decoder);
+      const clientId = read.readVarUint(decoder);
       const clock = read.readVarUint(decoder);
       const state: { nickname?: string } | null = JSON.parse(
         read.readVarString(decoder),
       );
-      if (state?.nickname === "采样光标") samples.add(clock - 1);
+      if (state?.nickname === "采样光标") {
+        leaderId = clientId;
+        samples.add(clock - 1);
+      }
     });
   });
   return samples;

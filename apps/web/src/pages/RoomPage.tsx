@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type * as Y from "yjs";
 import {
+  CURSOR_QUERY,
   getRoomRoots,
   MAX_OBJECTS_SOFT_CAP,
   normalizeRoom,
@@ -65,6 +66,7 @@ const MAX_REACTION_BURSTS = 48;
 function roomSocketUrl(id: string): string {
   const url = new URL(`/ws/${id}`, window.location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.search = CURSOR_QUERY;
   return url.toString();
 }
 
@@ -107,6 +109,7 @@ export function RoomPage({
     let awareness: RoomAwareness | undefined;
     let unsubscribeIdentity: (() => void) | undefined;
     let unsubscribeSelection: (() => void) | undefined;
+    let initialMembers: readonly OnlineMember[] | undefined;
     let nextBurstId = 0;
 
     function bind(doc: Y.Doc): void {
@@ -195,8 +198,18 @@ export function RoomPage({
           identityStore.getState().identity,
           (payload) => client?.sendAwareness(payload),
           (next) => {
-            if (!abort.signal.aborted) setMembers(next);
+            if (abort.signal.aborted) return;
+            // The gateway replays one full state per peer before the first board snapshot.
+            if (
+              client?.status.state === "CONNECTED" &&
+              !client.status.hasLoadedSnapshot
+            ) {
+              initialMembers = next;
+              return;
+            }
+            setMembers(next);
           },
+          (frame) => client?.sendCursor(frame) ?? false,
         );
         setPresence(awareness);
         unsubscribeIdentity = identityStore.subscribe((next, before) => {
@@ -218,9 +231,14 @@ export function RoomPage({
         client = new SyncClient({
           url: roomSocketUrl(roomId),
           onAwareness: (payload) => awareness?.receive(payload),
+          onCursor: (frame) => awareness?.receiveCursor(frame),
           onStatus(next) {
             if (abort.signal.aborted) return;
             awareness?.setConnected(next.state === "CONNECTED");
+            if (initialMembers && next.hasLoadedSnapshot)
+              setMembers(initialMembers);
+            if (next.hasLoadedSnapshot || next.state !== "CONNECTED")
+              initialMembers = undefined;
             ui.setState({
               status: next,
               ...(next.state === "REJECTED" || next.isStorageFull
