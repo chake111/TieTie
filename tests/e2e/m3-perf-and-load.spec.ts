@@ -268,7 +268,7 @@ test("measures a persisted 500-object board with 20 real connections from four s
       }
       const chrome = await chromium.launch({
         channel: "chrome",
-        headless: false,
+        headless: process.env.TIETIE_E2E_HEADLESS === "1",
       });
       try {
         const firstScreen = async (page: Page) => {

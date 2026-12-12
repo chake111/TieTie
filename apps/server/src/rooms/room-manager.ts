@@ -17,6 +17,11 @@ import { collectDanglingObjects } from "./dangling-gc.js";
 import { RoomPersistence } from "./room-persistence.js";
 import { roomTtls } from "./ttl-sweeper.js";
 
+// Large, fragmented documents can have a much larger heap footprint than
+// their encoding. Release those shadows immediately after validation.
+const MAX_WARM_SHADOW_BYTES = 1024 * 1024;
+const WARM_SHADOW_IDLE_MS = 500;
+
 export interface ActiveRoom {
   readonly id: string;
   readonly doc: Y.Doc;
@@ -72,6 +77,11 @@ export class RoomManager {
   readonly #config: ReturnType<typeof readConfig>;
   readonly #clock: Clock;
   readonly #onStorageError: (roomId: string) => void;
+  // The memory budget reserves one shadow across all rooms. Only an
+  // accepted batch can return its isolated document to this slot.
+  #validationBase:
+    | { doc: Y.Doc; shadow: Y.Doc; snapshot: Uint8Array; cancel(): void }
+    | undefined;
   #cancelReclaim: (() => void) | undefined;
   #siteBlocked = false;
   #stopping = false;
@@ -207,6 +217,7 @@ export class RoomManager {
     }
     if (this.#stopping || current.connections.size > 0) return;
 
+    this.#invalidateBase(current.doc);
     current.persistence.touch();
     this.#collectGarbage(current);
     try {
@@ -235,12 +246,15 @@ export class RoomManager {
       return ErrorCode.SERVER_BUSY;
     }
 
-    const candidate = new Y.Doc({ gc: true });
-    const before = Y.encodeStateAsUpdate(current.doc);
+    const base = this.#takeBase(current.doc);
+    const before = base?.snapshot ?? Y.encodeStateAsUpdate(current.doc);
+    const candidate = base?.shadow ?? new Y.Doc({ gc: true });
     try {
-      getRoomRoots(candidate);
       try {
-        Y.applyUpdate(candidate, before);
+        if (!base) {
+          getRoomRoots(candidate);
+          Y.applyUpdate(candidate, before);
+        }
         Y.applyUpdate(candidate, update);
         if (
           candidate.store.pendingStructs !== null ||
@@ -252,7 +266,7 @@ export class RoomManager {
         return ErrorCode.PROTOCOL_ERROR;
       }
       const snapshot = Y.encodeStateAsUpdate(candidate);
-      if (Buffer.from(before).equals(snapshot)) return undefined;
+      if (Buffer.compare(before, snapshot) === 0) return undefined;
 
       const full = current.fullStorageBytes !== undefined;
       const limit = this.#config.instance.maxRoomStorageBytes;
@@ -315,9 +329,20 @@ export class RoomManager {
         if (siteFull || this.siteStorageFull) this.#siteBlocked = true;
         this.#scheduleReclaim(current.id, 0);
       }
+      if (snapshot.byteLength <= MAX_WARM_SHADOW_BYTES) {
+        this.#validationBase = {
+          doc: current.doc,
+          shadow: candidate,
+          snapshot,
+          cancel: this.#clock.setTimeout(
+            () => this.#invalidateBase(current.doc),
+            WARM_SHADOW_IDLE_MS,
+          ),
+        };
+      }
       return undefined;
     } finally {
-      candidate.destroy();
+      if (this.#validationBase?.shadow !== candidate) candidate.destroy();
     }
   }
 
@@ -539,6 +564,20 @@ export class RoomManager {
       : metadata;
   }
 
+  #takeBase(doc: Y.Doc) {
+    const base = this.#validationBase;
+    if (!base) return;
+    this.#validationBase = undefined;
+    base.cancel();
+    if (base.doc === doc) return base;
+    base.shadow.destroy();
+  }
+
+  #invalidateBase = (doc: Y.Doc): void => {
+    if (this.#validationBase?.doc === doc)
+      this.#takeBase(doc)?.shadow.destroy();
+  };
+
   #load(saved: StoredRoom): ManagedRoom {
     const doc = restoreRoomDoc(saved);
     if (doc.store.pendingStructs !== null || doc.store.pendingDs !== null) {
@@ -546,6 +585,8 @@ export class RoomManager {
       throw new Error("Persisted room has incomplete state");
     }
     const encodedBytes = Y.encodeStateAsUpdate(doc).byteLength;
+    doc.on("beforeAllTransactions", this.#invalidateBase);
+    doc.on("destroy", this.#invalidateBase);
     return {
       id: saved.id,
       doc,

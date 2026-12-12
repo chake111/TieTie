@@ -45,6 +45,9 @@ export function ArrowsLayer({
   );
   const redraw = useCallback(
     (affected?: string | ReadonlySet<string>) => {
+      // boxFor reads the rendered note height. Finish those reads before
+      // changing any SVG path, which invalidates layout for the next read.
+      const updates = [];
       for (const arrow of arrows) {
         if (
           typeof affected === "string" &&
@@ -64,11 +67,17 @@ export function ArrowsLayer({
         const opposite = directions.has(`${arrow.toId}:${arrow.fromId}`);
         const geometry =
           from && to ? arrowGeometry(from, to, opposite) : undefined;
+        updates.push({ id: arrow.id, geometry });
+      }
+      for (const { id, geometry } of updates) {
         const path = geometry?.path ?? "";
-        paths.current.get(arrow.id)?.setAttribute("d", path);
-        hits.current.get(arrow.id)?.setAttribute("d", path);
-        heads.current.get(arrow.id)?.setAttribute("d", path);
-        const label = labels.current.get(arrow.id);
+        const visible = paths.current.get(id);
+        if (visible?.getAttribute("d") !== path) {
+          visible?.setAttribute("d", path);
+          hits.current.get(id)?.setAttribute("d", path);
+          heads.current.get(id)?.setAttribute("d", path);
+        }
+        const label = labels.current.get(id);
         if (label) {
           label.hidden = !geometry;
           if (geometry) {

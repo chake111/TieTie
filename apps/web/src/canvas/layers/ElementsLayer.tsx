@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   type PointerEvent,
@@ -98,11 +99,15 @@ const CanvasElement = memo(function CanvasElement({
   useLayoutEffect(() => {
     if (element.current) paintElement(element.current, { x, y, w, h }, sticky);
   }, [x, y, w, h, sticky]);
-  useLayoutEffect(() => {
+  // Measure overflow after all cards have applied their geometry. Reading
+  // scrollHeight between sibling layout effects forces layout per shape.
+  useEffect(() => {
     const body = shapeText.current;
     const indicator = overflow.current;
-    if (body && indicator)
-      indicator.hidden = body.scrollHeight <= body.clientHeight;
+    if (body && indicator) {
+      const hidden = body.scrollHeight <= body.clientHeight;
+      if (indicator.hidden !== hidden) indicator.hidden = hidden;
+    }
   }, [editing, fontSize, h, sticky, text, w]);
 
   // eslint-disable-next-line security/detect-object-injection -- color and fontSize were normalized against the token lists.
