@@ -1,4 +1,4 @@
-import { isRoomId } from "@tietie/shared";
+import { CURSOR_QUERY, isRoomId } from "@tietie/shared";
 
 export function roomIdFromPath(path: string): string | undefined {
   const id = /^\/r\/([^/]+)\/?$/.exec(path)?.[1];
@@ -22,25 +22,44 @@ export function roomIdFromInput(
   return undefined;
 }
 
-type StorageNotice = { kind: "temporary" | "expiry"; text: string };
+export function roomStorageNotice(config: unknown): string | undefined {
+  if (
+    config &&
+    typeof config === "object" &&
+    "ephemeralStorage" in config &&
+    config.ephemeralStorage === true
+  )
+    return "演示白板仅临时保存，请另存重要内容";
+}
 
-export function roomStorageNotice(config: unknown): StorageNotice | undefined {
-  if (!config || typeof config !== "object") return;
-  if ("ephemeralStorage" in config && config.ephemeralStorage === true) {
-    return {
-      kind: "temporary",
-      text: "演示白板使用临时存储，空间重建后可能清空，请另存重要内容",
-    };
-  }
-  if (!("roomIdleTtlDays" in config)) return;
+export function roomSocketUrl(id: string): string {
+  const url = new URL(`/ws/${id}`, window.location.href);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.search = CURSOR_QUERY;
+  return url.toString();
+}
+
+export function retentionNotice(config: unknown) {
+  if (!config || typeof config !== "object" || !("roomIdleTtlDays" in config))
+    return;
   const days = config.roomIdleTtlDays;
   if (typeof days !== "number" || !Number.isSafeInteger(days) || days < 0)
     return;
+  if (days === 0)
+    return { label: "保存期限", text: "此站点已关闭闲置白板自动清理。" };
+  const hours =
+    "emptyRoomTtlHours" in config ? config.emptyRoomTtlHours : undefined;
+  const empty =
+    typeof hours === "number" && Number.isSafeInteger(hours) && hours > 0
+      ? "空白板闲置 " + Math.min(hours, days * 24) + " 小时后自动删除。"
+      : "";
   return {
-    kind: "expiry",
+    label: "闲置 " + days + " 天后清理",
     text:
-      days === 0
-        ? "当前实例已关闭自动过期清理"
-        : `闲置 ${days} 天后将自动清理白板`,
+      "有内容的白板闲置 " +
+      days +
+      " 天后自动删除。" +
+      empty +
+      "有人在线的白板会保留。",
   };
 }
