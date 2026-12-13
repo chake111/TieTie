@@ -160,6 +160,13 @@ function toggleObjectSelection(ui: RoomUiStore, id: string): void {
   ui.setState({ selected: selectObjects(next) });
 }
 
+function ZoomPercent({ ui }: { ui: RoomUiStore }) {
+  const percent = useStore(ui, (state) =>
+    Math.round(state.viewport.zoom * 100),
+  );
+  return <>{percent}%</>;
+}
+
 export function CanvasStage({
   doc,
   view,
@@ -211,7 +218,6 @@ export function CanvasStage({
   const selected = useStore(ui, (state) => state.selected);
   const arrowStart = useStore(ui, (state) => state.arrowStart);
   const editing = useStore(ui, (state) => state.editing);
-  const zoom = useStore(ui, (state) => state.viewport.zoom);
   const remoteSelections = useMemo(() => {
     const owners = new Map<string, OnlineMember[]>();
     for (const member of members) {
@@ -1378,7 +1384,7 @@ export function CanvasStage({
               ])
             }
           >
-            {Math.round(zoom * 100)}%
+            <ZoomPercent ui={ui} />
           </button>
           <button
             type="button"

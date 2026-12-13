@@ -166,7 +166,6 @@ a {
   border: 1px solid var(--glass-border);
   border-radius: 17px;
   background: var(--glass-bg);
-  backdrop-filter: blur(12px);
   box-shadow:
     0 2px 1px #203b5c0a,
     0 6px 17px #243d590f;
@@ -371,6 +370,12 @@ button.board-title {
   font-size: 14px;
 }
 
+/* Keep changes to grid density local to the stage during zoom. */
+@property --dot-radius {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 1.25px;
+}
 .canvas-viewport {
   --dot-radius: 1.25px;
   position: absolute;
