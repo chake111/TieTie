@@ -15,6 +15,8 @@ import { SyncClient, type SyncSocket } from "./sync-client";
 
 class SocketStub implements SyncSocket {
   binaryType: BinaryType = "blob";
+  extensions =
+    "permessage-deflate; server_no_context_takeover; client_no_context_takeover";
   readyState: number = WebSocket.CONNECTING;
   onopen: SyncSocket["onopen"] = null;
   onmessage: SyncSocket["onmessage"] = null;
@@ -139,6 +141,53 @@ function addNote(doc: Y.Doc, id: string, content = "") {
     ]),
   );
 }
+
+it("resumes sync when a reconnect no longer negotiates compression", () => {
+  const { client, socket } = fixture();
+  client.start();
+  socket().open();
+  socket().ready();
+  socket().serverClose(1006);
+  addNote(client.doc, "offline", "pending");
+  vi.advanceTimersByTime(500);
+  socket().extensions = "";
+  socket().open();
+  socket().ready();
+  const server = new Y.Doc();
+  addNote(server, "peer", "received");
+  socket().requestDiff(server);
+  expect(syncSequences(socket())).toEqual([0, 1]);
+  for (const frame of socket().sent) {
+    if (frame.type !== FrameType.SYNC) throw Error("Expected sync frame");
+    const reply = encoding.createEncoder();
+    sync.readSyncMessage(
+      decoding.createDecoder(frame.payload),
+      reply,
+      server,
+      null,
+    );
+    if (encoding.length(reply))
+      socket().receive({
+        type: FrameType.SYNC,
+        clientSeq: 0,
+        payload: encoding.toUint8Array(reply),
+      });
+  }
+  expect(
+    getRoomRoots(server).elements.get("offline")?.get("text")?.toString(),
+  ).toBe("pending");
+  expect(
+    getRoomRoots(client.doc).elements.get("peer")?.get("text")?.toString(),
+  ).toBe("received");
+  expect(client.status.hasLoadedSnapshot).toBe(true);
+  server.destroy();
+  expect(client.status.hasUnsyncedChanges).toBe(true);
+  socket().ack(1);
+  expect(client.status).toMatchObject({
+    state: "CONNECTED",
+    hasUnsyncedChanges: false,
+  });
+});
 
 it("enables compact cursors only for a connection with a positive handshake", () => {
   const { client, socket } = fixture();

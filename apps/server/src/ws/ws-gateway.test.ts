@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -71,6 +72,10 @@ async function fixture(clock: Clock = systemClock) {
     options: WebSocket.ClientOptions = { origin: ORIGIN },
   ) {
     const socket = new WebSocket(`${base}/ws/${id}`, options);
+    let transport: Socket | undefined;
+    socket.once("upgrade", (response) => {
+      transport = response.socket;
+    });
     sockets.push(socket);
     socket.on("error", () => {});
     const frames: ProtocolFrame[] = [];
@@ -86,7 +91,12 @@ async function fixture(clock: Clock = systemClock) {
       }),
       () => undefined,
     );
-    return { socket, frames, closed };
+    return {
+      socket,
+      frames,
+      closed,
+      receivedBytes: () => transport?.bytesRead ?? 0,
+    };
   }
   async function roomId() {
     const response = await app.inject({ method: "POST", url: "/api/rooms" });
@@ -627,6 +637,7 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
   const doc = new Y.Doc();
   const observed = new Y.Doc();
   const lateDoc = new Y.Doc();
+  const plainDoc = new Y.Doc();
   try {
     sendStep1(writer, doc);
     await vi.waitFor(() =>
@@ -682,6 +693,8 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
 
     const late = connect(id);
     await ready(late);
+    expect(late.socket.extensions).toContain("permessage-deflate");
+    const beforeFirst = late.receivedBytes();
     sendStep1(late, lateDoc);
     await vi.waitFor(() =>
       expect(
@@ -694,18 +707,118 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
       (frame) => syncType(frame) === sync.messageYjsSyncStep2,
     );
     if (!snapshot) throw new Error("Expected late snapshot");
+    // Compare the same requested content on the wire before applying it.
+    const afterFirst = late.receivedBytes();
+    expect(afterFirst - beforeFirst).toBeGreaterThan(0);
+    expect(afterFirst - beforeFirst).toBeLessThan(snapshot.payload.length / 4);
+    const offset = late.frames.length;
+    sendStep1(late, lateDoc);
+    await vi.waitFor(() =>
+      expect(
+        readSyncFrames(late.frames, offset).some(
+          (frame) => syncType(frame) === sync.messageYjsSyncStep2,
+        ),
+      ).toBe(true),
+    );
+    expect(late.receivedBytes() - afterFirst).toBeGreaterThan(
+      snapshot.payload.length,
+    );
     expect(
-      late.frames.filter((frame) => frame.type === FrameType.SYNC_CHUNK).length,
+      late.frames
+        .slice(0, offset)
+        .filter((frame) => frame.type === FrameType.SYNC_CHUNK).length,
     ).toBeGreaterThan(1);
     applySyncFrame(lateDoc, snapshot);
     expect(
       getRoomRoots(lateDoc).elements.get("note")?.get("text")?.toString(),
     ).toBe(body);
+
+    // The same room can serve compressed and plain peers concurrently.
+    const plain = connect(id, { origin: ORIGIN, perMessageDeflate: false });
+    await ready(plain);
+    expect(plain.socket.extensions).toBe("");
+    const beforePlain = plain.receivedBytes();
+    sendStep1(plain, plainDoc);
+    const uncompressed = await vi.waitFor(() => {
+      const reply = readSyncFrames(plain.frames).find(
+        (frame) => syncType(frame) === sync.messageYjsSyncStep2,
+      );
+      if (!reply) throw new Error("Expected uncompressed snapshot");
+      return reply;
+    });
+    expect(plain.receivedBytes() - beforePlain).toBeGreaterThan(
+      snapshot.payload.length,
+    );
+    expect(
+      plain.frames.filter((frame) => frame.type === FrameType.SYNC_CHUNK)
+        .length,
+    ).toBeGreaterThan(1);
+    applySyncFrame(plainDoc, uncompressed);
+    expect(
+      getRoomRoots(plainDoc).elements.get("note")?.get("text")?.toString(),
+    ).toBe(body);
   } finally {
     doc.destroy();
     observed.destroy();
     lateDoc.destroy();
+    plainDoc.destroy();
   }
+});
+
+it("delivers the first snapshot above a small socket buffer limit", async () => {
+  const { config, store, connect, roomId, logs } = await fixture();
+  config.maxWsBufferedBytes = 131072;
+  const id = await roomId();
+  const initial = store.readRoom(id)!;
+  const doc = restoreRoomDoc(initial);
+  const copy = new Y.Doc();
+  try {
+    const body = "t".repeat(250000);
+    getRoomRoots(doc).elements.set(
+      "note",
+      new Y.Map<unknown>([
+        ["type", "sticky"],
+        ["text", new Y.Text(body)],
+      ]),
+    );
+    store.replaceSnapshot(
+      id,
+      Y.encodeStateAsUpdate(doc),
+      { title: initial.title, objectCount: 1 },
+      initial.lastActiveAt,
+    );
+    const peer = connect(id);
+    await ready(peer);
+    expect(peer.socket.extensions).toContain("permessage-deflate");
+    sendStep1(peer, copy);
+    const reply = await vi.waitFor(() => {
+      const frame = readSyncFrames(peer.frames).find(
+        (f) => syncType(f) === sync.messageYjsSyncStep2,
+      );
+      if (!frame) throw Error("Missing initial snapshot");
+      return frame;
+    });
+    expect(reply.payload.length).toBeGreaterThan(config.maxWsBufferedBytes);
+    applySyncFrame(copy, reply);
+    expect(
+      getRoomRoots(copy).elements.get("note")?.get("text")?.toString() === body,
+    ).toBe(true);
+    expect(logs().includes("ws_backpressure")).toBe(false);
+  } finally {
+    doc.destroy();
+    copy.destroy();
+  }
+});
+
+it("keeps the inbound frame limit without WebSocket compression", async () => {
+  const { connect, roomId } = await fixture();
+  const peer = connect(await roomId(), {
+    origin: ORIGIN,
+    perMessageDeflate: false,
+  });
+  await ready(peer);
+  peer.socket.send(new Uint8Array(65_537));
+  expect((await peer.closed)?.code).toBe(1009);
 });
 
 it("closes oversized messages, out-of-order fragments and rejected writes without ACK", async () => {

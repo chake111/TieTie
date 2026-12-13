@@ -1,7 +1,6 @@
 import {
   memo,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   type PointerEvent,
@@ -46,6 +45,7 @@ interface ElementEvents {
 }
 
 interface ElementProps extends NormalizedElement, ElementEvents {
+  queueOverflow(body: HTMLDivElement, indicator: HTMLSpanElement): () => void;
   selected: boolean;
   showHandles: boolean;
   linking: boolean;
@@ -77,6 +77,7 @@ const CanvasElement = memo(function CanvasElement({
   remoteSelection,
   votes,
   clientId,
+  queueOverflow,
   onRegister,
   onPress,
   onEdit,
@@ -99,16 +100,11 @@ const CanvasElement = memo(function CanvasElement({
   useLayoutEffect(() => {
     if (element.current) paintElement(element.current, { x, y, w, h }, sticky);
   }, [x, y, w, h, sticky]);
-  // Measure overflow after all cards have applied their geometry. Reading
-  // scrollHeight between sibling layout effects forces layout per shape.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const body = shapeText.current;
     const indicator = overflow.current;
-    if (body && indicator) {
-      const hidden = body.scrollHeight <= body.clientHeight;
-      if (indicator.hidden !== hidden) indicator.hidden = hidden;
-    }
-  }, [editing, fontSize, h, sticky, text, w]);
+    if (body && indicator) return queueOverflow(body, indicator);
+  }, [editing, fontSize, h, queueOverflow, text, type, w]);
 
   // eslint-disable-next-line security/detect-object-injection -- color and fontSize were normalized against the token lists.
   const tone = CARD_TONES[color];
@@ -227,6 +223,30 @@ export function ElementsLayer({
   clientId,
   ...events
 }: ElementsLayerProps) {
+  const pendingOverflow = useRef(new Map<HTMLDivElement, HTMLSpanElement>());
+  const queueOverflow = useCallback(
+    (body: HTMLDivElement, indicator: HTMLSpanElement) => {
+      const pending = pendingOverflow.current;
+      pending.set(body, indicator);
+      return () => {
+        pending.delete(body);
+      };
+    },
+    [],
+  );
+  // Child layout effects finish positioning all shapes before this batch runs.
+  useLayoutEffect(() => {
+    const pending = pendingOverflow.current;
+    if (!pending.size) return;
+    const changes: [HTMLSpanElement, boolean][] = [];
+    for (const [body, indicator] of pending) {
+      const hidden = body.scrollHeight <= body.clientHeight;
+      if (indicator.hidden !== hidden) changes.push([indicator, hidden]);
+    }
+    pending.clear();
+    for (const [indicator, hidden] of changes) indicator.hidden = hidden;
+  });
+
   return (
     <div className="world-layer-pane layer-elements">
       {elements.map((element) => (
@@ -234,6 +254,7 @@ export function ElementsLayer({
           key={element.id}
           {...element}
           {...events}
+          queueOverflow={queueOverflow}
           remoteSelection={remoteSelections.get(element.id)}
           votes={reactions.get(element.id)}
           clientId={clientId}
