@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 390" fill="none" stroke="#193630" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.4">
+  <!-- A single pencil trail leads back towards the new board action. -->
+  <path d="M155 315C92 338 66 319 83 293s63-10 33 15C92 328 37 330 9 295m1 21-2-22 22 4" stroke="#266551" stroke-width="3.6"/>
+  <ellipse cx="320" cy="350" rx="139" ry="11" stroke="none" fill="#e8e7d9"/>
+  <path d="M91 204C6 185 42 101 76 119c32 17 0 54-23 16C31 99 110 69 151 90M446 117c59-36 94-11 95 22 3 40-37 53-44 34-8-23 37-13 23 33q-5 17-19 30" stroke="#98aca3" stroke-width="2.4" stroke-dasharray="7 10"/>
+  <g stroke-width="3.2">
+    <path d="M264 60c-8-22-41-12-31 10q5 11 35 21c4-7 21-25 15-38-5-13-20-7-19 7Z" fill="#ff8967" transform="translate(0 -11) rotate(-9 257 67)"/>
+    <path d="M125 62q18 1 20-24 2 21 20 24-18 2-20 21-2-18-20-21Z" fill="#ffce39"/>
+    <path d="M470 286q20-1 23-24 1 21 20 24-19 2-21 22-2-19-22-22Z" fill="#ffda58"/>
+    <path d="M404 58l9-20m4 29 22-14m-13 27 16-2M73 235l-16 7m27 7-12 14" stroke="#165847" stroke-width="5"/>
+  </g>
+  <!-- Feet and arms behind the sheets. -->
+  <path d="M209 256q0 52 16 74m46-85q-4 41 16 69m56-65q-2 49 8 85m55-91q4 39 31 68" stroke-width="7"/>
+  <g fill="#193630">
+    <path d="M225 328q-13-1-25 11-6 9 10 7l22-5q5-4-7-13Zm64-18q-17 3-21 15-2 8 11 3l20-9q1-6-10-9Zm63 20q-14 0-22 12-5 6 8 6l24-3q6-5-10-15Zm85-22q-18 0-21 15 0 8 11 5l21-9q2-9-11-11Z"/>
+  </g>
+  <!-- Golden paper, folded at the lower left. -->
+  <g transform="rotate(-11 217 185)">
+    <path d="M144 96Q211 92 283 96q17 0 17 17l-2 146q0 15-16 15l-117 1-40-41 2-120q0-17 17-18Z" fill="#ffda58"/>
+    <path d="M127 233q34-2 40 5 5 6-2 37Z" fill="#fff3bd"/>
+    <path d="m140 116 58-2" stroke="#ffeb9e" stroke-width="7"/>
+    <path d="M187 154v12m53-12v12" stroke-width="10"/>
+    <path d="M198 180q14 26 32 0" stroke-width="5.5"/>
+    <path d="m170 177-5 6m15-6-5 6m77-6-5 6m15-6-5 6" stroke="#f28f4e" stroke-width="5"/>
+  </g>
+  <!-- Coral paper, leaning in. -->
+  <g transform="rotate(11 369 164)">
+    <path d="M302 80q70-2 132 0 20 0 20 18l-1 117-39 39-116 1q-16-1-16-18l1-138q0-18 19-19Z" fill="#ff9472"/>
+    <path d="M453 215q-32-3-38 4-6 8-1 35Z" fill="#ffd0b4"/>
+    <path d="M302 96h34" stroke="#ffb69e" stroke-width="7"/>
+    <path d="M320 146q8-17 17 0m38 0q9-18 17 0" stroke-width="6.5"/>
+    <path d="M339 162q20 5 35-1c-4 28-30 29-35 1Z" fill="#193630"/>
+    <path d="M347 176q8-6 17-1-6 8-17 1" stroke="none" fill="#ffcc99"/>
+    <path d="m310 160-5 7m15-7-5 7m84-7-5 7m15-7-5 7" stroke="#eb654a" stroke-width="5"/>
+  </g>
+  <!-- Shared pencil. -->
+  <g transform="translate(155 315) rotate(-17)">
+    <path d="M0 0 53-24h247q15 0 15 14v20q0 14-15 14H53Z" fill="#ffdfaf"/>
+    <path d="M0 0l20-9q7 9 0 18Z" fill="#193630"/>
+    <path d="M53-24h210v48H53q-9-9 1-16-9-9 0-16-10-9-1-16Z" fill="#2c876b"/>
+    <path d="M54-8h206M54 8h206" stroke-width="3"/>
+    <path d="M55 10h205v12H55q-6-7 0-12Z" fill="#185544" stroke="none"/>
+    <path d="M280-24h21q15 0 15 16V9q0 15-15 15h-21Z" fill="#ffb6bc"/>
+    <path d="M255-24h30v48h-30Z" fill="#fff7db"/>
+    <path d="M264-18v36m12-36v36" stroke-width="2.4"/>
+  </g>
+  <path d="M159 216q3 25 45 35m89-55q-3 30-24 38m57-37q1 28 15 30M425 178q17 12-2 39" stroke-width="6"/>
+  <g fill="#fffdf2">
+    <path d="M193 246q6-10 15-7 20 3 19 13 0 5-6 5 6 4 3 9t-10 1q4 10-6 9-21-6-15-30Z"/>
+    <path d="M256 230q8-4 14 3 10 9 8 19-1 11-8 9l-6-9q4 17-6 14l-6-10q1 14-7 9-13-18 11-35Z"/>
+    <path d="M331 220q10-5 18 0 16 8 12 20-2 7-9 2l-4-6q3 13-5 13l-6-8q0 12-8 7-13-14 2-28Z"/>
+    <path d="M413 211q10-3 16 6 8 10 1 25-7 10-10-3-6 14-11 3l-1-7q-7 12-12 2-3-16 17-26Z"/>
+  </g>
+</svg>

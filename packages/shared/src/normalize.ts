@@ -10,6 +10,7 @@ import {
   DEFAULT_TOKENS,
   ELEMENT_TYPES,
   FONT_SIZES,
+  NOTE_FONTS,
   OBJECT_SIZES,
   PEN,
   SHAPE_COLORS,
@@ -24,6 +25,7 @@ import {
   type AvatarColor,
   type ElementType,
   type FontSize,
+  type NoteFont,
   type ShapeColor,
   type StrokeColor,
   type ZoneColor,
@@ -38,6 +40,7 @@ const ENTITY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const zoneColors = Object.keys(ZONE_TONES) as ZoneColor[];
 const strokeColors = Object.keys(STROKE_TONES) as StrokeColor[];
 const avatarColors = Object.keys(AVATAR_TONES) as AvatarColor[];
+const noteFonts = Object.keys(NOTE_FONTS) as NoteFont[];
 const fontSizes = Object.keys(FONT_SIZES) as FontSize[];
 
 interface Position {
@@ -66,7 +69,9 @@ export interface NormalizedElement extends Position, Dimensions, Author {
   readonly id: string;
   readonly type: ElementType;
   readonly color: ShapeColor;
+  readonly avatarColor?: AvatarColor;
   readonly fontSize: FontSize;
+  readonly fontFamily?: NoteFont;
   readonly zIndex: number;
   readonly text: string;
 }
@@ -190,6 +195,12 @@ export function normalizeElement(
   const type = allowed(fields.get("type"), ELEMENT_TYPES);
   if (!type) return undefined;
   const sticky = type === "sticky";
+  const fontFamily = sticky
+    ? allowed(fields.get("fontFamily"), noteFonts)
+    : undefined;
+  const avatarColor = sticky
+    ? allowed(fields.get("avatarColor"), avatarColors)
+    : undefined;
   const color = sticky
     ? (allowed(fields.get("color"), STICKY_COLORS) ??
       DEFAULT_TOKENS.stickyColor)
@@ -200,7 +211,9 @@ export function normalizeElement(
     ...position(fields),
     ...dimensions(fields, type),
     ...author(fields),
+    ...(avatarColor ? { avatarColor } : {}),
     color,
+    ...(fontFamily ? { fontFamily } : {}),
     fontSize:
       allowed(fields.get("fontSize"), fontSizes) ?? DEFAULT_TOKENS.fontSize,
     zIndex: numberOr(fields.get("zIndex"), 0),

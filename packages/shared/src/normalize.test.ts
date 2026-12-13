@@ -34,6 +34,7 @@ it("projects all fields using only permitted tokens and bounded text and geometr
       zIndex: -2,
       authorId: "guest",
       authorName: "甲\u202e\u0000乙",
+      avatarColor: "unknown",
       text: new Y.Text("🙂".repeat(8_001)),
     }),
   );
@@ -101,6 +102,7 @@ it("projects all fields using only permitted tokens and bounded text and geometr
     authorName: "甲乙",
     text: "🙂".repeat(8000),
   });
+  expect(view.elements.get("sticky")?.avatarColor).toBeUndefined();
   expect(view.elements.get("circle")).toMatchObject({
     w: 499,
     h: 499,
