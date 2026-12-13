@@ -13,6 +13,10 @@ import {
 } from "./helpers/board";
 
 const quick = (page: Page) => page.getByRole("toolbar", { name: "便签操作" });
+async function sendFire(page: Page) {
+  await quick(page).getByRole("button", { name: "贴表情回应" }).click();
+  await fire(quick(page)).click();
+}
 const fire = (surface: Locator) =>
   surface.getByRole("button", { name: "回应 🔥" });
 const strokes = (page: Page) => page.locator("[data-stroke]");
@@ -56,7 +60,7 @@ test("merges concurrent votes and keeps them outside personal canvas undo", asyn
     await openBoard(b, room);
     const remote = notes(b).first();
     await remote.click({ position: { x: 25, y: 25 } });
-    await Promise.all([fire(quick(a)).click(), fire(quick(b)).click()]);
+    await Promise.all([sendFire(a), sendFire(b)]);
     await expect(fire(left)).toHaveText("🔥2");
     await expect(fire(remote)).toHaveText("🔥2");
     await expect(a.locator(".reaction-burst").first()).toBeVisible();
@@ -88,7 +92,7 @@ test("copies selected notes, ink and only their internal link without copying re
   const zone = a.getByRole("region", { name: "背景分区" });
   const zoneAt = await box(zone);
   await addNote(a, 125, 220, "左侧");
-  await fire(quick(a)).click();
+  await sendFire(a);
   await addNote(a, 328, 220, "右侧");
   const originalLeft = notes(a).filter({ hasText: "左侧" }).first();
   const originalRight = notes(a).filter({ hasText: "右侧" }).first();
@@ -150,6 +154,8 @@ test("copies selected notes, ink and only their internal link without copying re
     expect(copyInk.y).toBeCloseTo(inkAfter.y + 24);
 
     await originalLeft.click({ position: { x: 12, y: 12 } });
+    const panel = await box(quick(a));
+    expect(panel.x).toBeGreaterThan(rightAfter.x + rightAfter.width);
     await originalRight.click({
       position: { x: 12, y: 12 },
       modifiers: ["Shift"],

@@ -12,6 +12,7 @@ import {
   lastWrite,
   notes,
   noteText,
+  revealNoteStart,
   openBoard,
   test,
   waitForAck,
@@ -200,13 +201,26 @@ test("reassembles offline writes and a fresh snapshot exceeding 64 KiB", async (
     }
     await waitForAck(wire, lastWrite(wire.sent));
     await network.disconnect();
-    await expect(a.getByRole("alert")).toBeVisible();
+    const banner = a.getByRole("alert");
+    await expect(banner).toBeVisible();
+    // Edge placement pans the canvas. Fit all rows below the offline notice.
+    await a.getByRole("button", { name: "自适应全览" }).click();
+    const noticeBottom = await banner.evaluate(
+      (el) => el.getBoundingClientRect().bottom,
+    );
+    const firstTop = await notes(a)
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect(firstTop).toBeGreaterThan(noticeBottom);
     for (const [index, body] of bodies.entries()) {
       const note = notes(a).nth(index);
+      await revealNoteStart(note);
       await note.dblclick({ position: { x: 30, y: 25 } });
       await editor(a).fill(body);
       await editor(a).press("Escape");
       await expect(noteText(note)).toHaveText(body);
+      // Dismiss the long note's side toolbar before editing its neighbour.
+      await a.keyboard.press("Escape");
     }
     const sentBefore = wire.sent.length;
     const acksBefore = wire.acks.length;

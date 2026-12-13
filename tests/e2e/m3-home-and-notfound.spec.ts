@@ -56,7 +56,7 @@ test("shares the canonical room link and reloads the creator tab", async ({
   await share.click();
   const manual = page.locator("#invite-url");
   await expect(manual).toHaveValue(invite);
-  await expect(page.getByText("邀请链接已复制")).toBeHidden();
+  await expect(page.getByText("邀请链接已复制")).toBeHidden({ timeout: 1000 });
   await page.reload();
   await expect(stage(page)).toBeVisible();
   await expect(title).toHaveText("邀请刷新测试");
@@ -98,6 +98,10 @@ test("creates an empty board, joins by identifier and link, and keeps a removabl
   const recent = page.getByRole("listitem");
   await expect(recent).toContainText("旅行清单");
   await page.getByRole("button", { name: /保存期限，闲置 30 天/ }).click();
+  await expect(page.locator("#retention-info")).toBeVisible();
+  await expect(page.locator("#retention-info")).toContainText(
+    "有内容的白板闲置 30 天",
+  );
   await expect(page.locator("#retention-info")).toContainText(
     "空白板闲置 24 小时",
   );

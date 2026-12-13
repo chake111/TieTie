@@ -9,6 +9,7 @@ import {
   expect,
   notes,
   noteText,
+  revealNoteStart,
   openBoard,
   test,
   watchBrowser,
@@ -17,6 +18,7 @@ import {
 } from "./helpers/board";
 
 async function edit(note: Locator): Promise<void> {
+  await revealNoteStart(note);
   await note.dblclick({ position: { x: 28, y: 28 } });
 }
 
@@ -201,6 +203,7 @@ test("preserves Chromium Chinese composition through remote edits and cancels wi
     for (const page of [a, b]) {
       await expect(editor(page)).toHaveText("R" + initial + "中");
       await editor(page).press("Escape");
+      await page.keyboard.press("Escape");
     }
 
     await Promise.all([edit(a2), edit(b2)]);

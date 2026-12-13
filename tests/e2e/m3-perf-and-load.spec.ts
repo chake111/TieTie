@@ -210,6 +210,19 @@ async function measureBoard(page: Page, durationMs: number) {
 
 async function interact(page: Page, until: number) {
   await page.getByRole("button", { name: "自适应全览" }).click();
+  // At minimum zoom the floating header can cover the first row. Leave
+  // enough space above it to start the same marquee on a blank canvas.
+  const header = await page.locator(".room-heading").boundingBox();
+  const first = await notes(page).first().boundingBox();
+  if (header && first) {
+    const dy = Math.ceil(header.y + header.height + 40 - first.y);
+    if (dy > 0) {
+      await page.mouse.move(700, 500);
+      await page.mouse.down({ button: "middle" });
+      await page.mouse.move(700, 500 + dy, { steps: 8 });
+      await page.mouse.up({ button: "middle" });
+    }
+  }
   const left = await notes(page).first().boundingBox();
   const right = await notes(page).nth(19).boundingBox();
   if (!left || !right) throw new Error("Expected the first note row");

@@ -242,3 +242,47 @@ test("replays a full 500-ID Awareness frame and clears silent peers in two heart
     b.socket.terminate();
   }
 });
+
+test("member panels share one slot and Escape keeps the board selection", async ({
+  page,
+  context,
+}) => {
+  const path = await createBoard(page);
+  await addNote(page, 320, 280, "一起讨论");
+  const guests = await Promise.all(
+    Array.from({ length: 4 }, () => context.newPage()),
+  );
+  await Promise.all(guests.map((guest) => openBoard(guest, path)));
+  const more = page.getByRole("button", { name: "更多在线成员" });
+  const rename = page.getByRole("button", { name: "修改访客昵称" });
+  const name = page.getByRole("textbox", { name: "访客昵称" });
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await rename.click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(name).toBeFocused();
+  await name.fill("临时改名");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "保存昵称" })).toBeFocused();
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("p");
+  await expect(page.locator(".sticky-note")).toHaveCount(1);
+  await expect(stage(page)).toHaveClass(/tool-select/);
+  await page.keyboard.press("Escape");
+  await expect(name).toBeHidden();
+  await expect(rename).toBeFocused();
+  await expect(page.getByRole("toolbar", { name: "便签操作" })).toBeVisible();
+  await rename.click();
+  await more.click();
+  await expect(name).toBeHidden();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await stage(page).click({ position: { x: 840, y: 420 } });
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await guests[3]!.close();
+  await expect(more).toBeHidden();
+  await openBoard(await context.newPage(), path);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+});

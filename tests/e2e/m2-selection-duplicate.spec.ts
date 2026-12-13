@@ -119,15 +119,15 @@ test("marquees inside a zone, moves and duplicates the selection, then deletes i
   const room = await createBoard(a);
   const aStage = await bounds(stage(a));
   await a.keyboard.press("f");
-  await stage(a).click({ position: { x: 90, y: 115 } });
+  await stage(a).click({ position: { x: 290, y: 115 } });
   const zone = a.getByRole("region", { name: "背景分区" });
   const originZone = await bounds(zone);
-  await addNote(a, 117, 230, "一号");
-  await addNote(a, 323, 230, "二号");
+  await addNote(a, 317, 230, "一号");
+  await addNote(a, 523, 230, "二号");
   const one = notes(a).filter({ hasText: "一号" }).first();
   const two = notes(a).filter({ hasText: "二号" }).first();
   await a.keyboard.press("o");
-  await stage(a).click({ position: { x: 690, y: 235 } });
+  await stage(a).click({ position: { x: 890, y: 235 } });
   const external = a.getByRole("article", { name: "圆形" });
   await a.keyboard.press("l");
   await one.click({ position: { x: 32, y: 30 } });
@@ -141,7 +141,7 @@ test("marquees inside a zone, moves and duplicates the selection, then deletes i
     await openBoard(b, room);
     const selected = () => a.locator(".layer-elements .is-selected");
     const marquee = () =>
-      drag(a, { x: aStage.x + 105, y: aStage.y + 186 }, 408, 265);
+      drag(a, { x: aStage.x + 305, y: aStage.y + 186 }, 408, 265);
     await marquee();
     await expect(selected()).toHaveCount(2);
     await expect(zone).not.toHaveClass(/is-selected/);
