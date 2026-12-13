@@ -251,6 +251,15 @@ export function RoomPage({
               initialMembers = next;
               return;
             }
+            // A peer may keep typing after their selection disappears offline.
+            const draft = ui.getState().editing;
+            if (
+              draft?.root === "elements" &&
+              draft.fresh &&
+              next.some((member) => member.selectedIds.includes(draft.id))
+            ) {
+              ui.setState({ editing: { root: "elements", id: draft.id } });
+            }
             setMembers(next);
           },
           (frame) => client?.sendCursor(frame) ?? false,
