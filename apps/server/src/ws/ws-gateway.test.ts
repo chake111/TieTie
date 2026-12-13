@@ -765,6 +765,51 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
   }
 });
 
+it("delivers the first snapshot above a small socket buffer limit", async () => {
+  const { config, store, connect, roomId, logs } = await fixture();
+  config.maxWsBufferedBytes = 131072;
+  const id = await roomId();
+  const initial = store.readRoom(id)!;
+  const doc = restoreRoomDoc(initial);
+  const copy = new Y.Doc();
+  try {
+    const body = "t".repeat(250000);
+    getRoomRoots(doc).elements.set(
+      "note",
+      new Y.Map<unknown>([
+        ["type", "sticky"],
+        ["text", new Y.Text(body)],
+      ]),
+    );
+    store.replaceSnapshot(
+      id,
+      Y.encodeStateAsUpdate(doc),
+      { title: initial.title, objectCount: 1 },
+      initial.lastActiveAt,
+    );
+    const peer = connect(id);
+    await ready(peer);
+    expect(peer.socket.extensions).toContain("permessage-deflate");
+    sendStep1(peer, copy);
+    const reply = await vi.waitFor(() => {
+      const frame = readSyncFrames(peer.frames).find(
+        (f) => syncType(f) === sync.messageYjsSyncStep2,
+      );
+      if (!frame) throw Error("Missing initial snapshot");
+      return frame;
+    });
+    expect(reply.payload.length).toBeGreaterThan(config.maxWsBufferedBytes);
+    applySyncFrame(copy, reply);
+    expect(
+      getRoomRoots(copy).elements.get("note")?.get("text")?.toString() === body,
+    ).toBe(true);
+    expect(logs().includes("ws_backpressure")).toBe(false);
+  } finally {
+    doc.destroy();
+    copy.destroy();
+  }
+});
+
 it("keeps the inbound frame limit without WebSocket compression", async () => {
   const { connect, roomId } = await fixture();
   const peer = connect(await roomId(), {

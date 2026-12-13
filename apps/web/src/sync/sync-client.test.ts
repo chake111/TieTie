@@ -148,13 +148,39 @@ it("resumes sync when a reconnect no longer negotiates compression", () => {
   socket().open();
   socket().ready();
   socket().serverClose(1006);
-  addNote(client.doc, "offline");
+  addNote(client.doc, "offline", "pending");
   vi.advanceTimersByTime(500);
   socket().extensions = "";
   socket().open();
   socket().ready();
-  socket().requestDiff();
+  const server = new Y.Doc();
+  addNote(server, "peer", "received");
+  socket().requestDiff(server);
   expect(syncSequences(socket())).toEqual([0, 1]);
+  for (const frame of socket().sent) {
+    if (frame.type !== FrameType.SYNC) throw Error("Expected sync frame");
+    const reply = encoding.createEncoder();
+    sync.readSyncMessage(
+      decoding.createDecoder(frame.payload),
+      reply,
+      server,
+      null,
+    );
+    if (encoding.length(reply))
+      socket().receive({
+        type: FrameType.SYNC,
+        clientSeq: 0,
+        payload: encoding.toUint8Array(reply),
+      });
+  }
+  expect(
+    getRoomRoots(server).elements.get("offline")?.get("text")?.toString(),
+  ).toBe("pending");
+  expect(
+    getRoomRoots(client.doc).elements.get("peer")?.get("text")?.toString(),
+  ).toBe("received");
+  expect(client.status.hasLoadedSnapshot).toBe(true);
+  server.destroy();
   expect(client.status.hasUnsyncedChanges).toBe(true);
   socket().ack(1);
   expect(client.status).toMatchObject({

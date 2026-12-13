@@ -464,7 +464,16 @@ export class WsGateway {
   }
 
   #sendSync(session: Session, payload: Uint8Array, compress = false): void {
-    this.#sendFrames(session, this.#syncFrames(payload), compress);
+    const frames = this.#syncFrames(payload);
+    // ws queues uncompressed bytes while deflate runs. Use the plain path
+    // when a single snapshot could trip backpressure on an idle socket.
+    const canCompress =
+      compress &&
+      frames.reduce(
+        (total, frame) => total + frame.byteLength,
+        session.socket.bufferedAmount,
+      ) <= this.config.maxWsBufferedBytes;
+    this.#sendFrames(session, frames, canCompress);
   }
 
   #sendFrames(session: Session, frames: Uint8Array[], compress = false): void {
