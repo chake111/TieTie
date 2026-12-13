@@ -1,0 +1,167 @@
+:root {
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-quick: 140ms;
+  --motion-panel: 210ms;
+  --lift: 5px;
+}
+@keyframes surface-enter {
+  from {
+    opacity: 0;
+    translate: 0 var(--lift);
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@keyframes soft-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes reaction-fade {
+  to {
+    opacity: 0;
+  }
+}
+:is(.landing, .room-page) button,
+.board-title svg,
+.room-title-group,
+.board-back,
+.board-cover {
+  transition:
+    background-color var(--motion-quick) ease,
+    color var(--motion-quick) ease,
+    border-color var(--motion-quick) ease,
+    box-shadow var(--motion-quick) ease,
+    opacity var(--motion-quick) ease;
+}
+:is(.landing, .room-page) button:enabled:active {
+  opacity: 0.8;
+}
+:is(
+  .tool-palette,
+  .shortcuts-panel,
+  .reaction-picker,
+  .invite-link,
+  .toast,
+  .status-banner,
+  .new-note,
+  .canvas-welcome
+) {
+  animation: surface-enter var(--motion-panel) var(--ease-enter);
+}
+:is(.home-drawing, .home-post) {
+  animation: surface-enter 350ms var(--ease-enter);
+}
+:is(.quick-action-bar, .board-cover) {
+  animation: soft-fade 160ms var(--ease-enter);
+}
+.app-tooltip:popover-open {
+  animation: soft-fade var(--motion-quick) var(--ease-enter) 210ms backwards;
+}
+.room-organize,
+.room-organize::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--motion-quick) var(--ease-exit),
+    translate var(--motion-quick) var(--ease-exit),
+    display var(--motion-quick) allow-discrete,
+    overlay var(--motion-quick) allow-discrete;
+}
+.room-organize {
+  translate: 0 var(--lift);
+}
+.room-organize[open],
+.room-organize[open]::backdrop {
+  opacity: 1;
+  translate: none;
+  transition-duration: var(--motion-panel);
+  transition-timing-function: var(--ease-enter);
+}
+@starting-style {
+  .room-organize[open],
+  .room-organize[open]::backdrop {
+    opacity: 0;
+  }
+  .room-organize[open] {
+    translate: 0 var(--lift);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.landing, .room-page) button:not(.object-handle) {
+    transition-property:
+      background-color, color, border-color, box-shadow, opacity, scale,
+      translate;
+  }
+  :is(.landing, .room-page) button:enabled:active:not(.object-handle) {
+    scale: 0.97;
+  }
+  .home-actions .create-button:enabled:hover {
+    translate: 0 -2px;
+  }
+  .home-actions .create-button:enabled:active {
+    translate: 0 2px;
+    box-shadow: none;
+  }
+  .color-swatch:enabled:hover,
+  .reaction-choice:enabled:hover {
+    scale: 1.06;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-panel: 150ms;
+  }
+  :is(
+    .tool-palette,
+    .shortcuts-panel,
+    .reaction-picker,
+    .invite-link,
+    .toast,
+    .status-banner,
+    .new-note,
+    .canvas-welcome,
+    .home-drawing,
+    .home-post
+  ) {
+    animation: soft-fade 150ms ease;
+  }
+  .reaction-burst {
+    animation: reaction-fade 150ms ease both;
+  }
+  .room-organize {
+    translate: none;
+    transition-property: opacity, display, overlay;
+  }
+  @starting-style {
+    .room-organize[open] {
+      translate: none;
+    }
+  }
+}
+
+:is(.member-controls .nickname-form, .extra-members .extra-members-list) {
+  opacity: 1;
+  transition:
+    opacity var(--motion-panel) var(--ease-enter),
+    display var(--motion-panel) allow-discrete;
+}
+:is(
+  .member-controls .nickname-form,
+  .extra-members .extra-members-list
+)[hidden] {
+  display: none;
+  opacity: 0;
+  transition-duration: var(--motion-quick);
+  transition-timing-function: var(--ease-exit);
+}
+@starting-style {
+  :is(.member-controls .nickname-form, .extra-members .extra-members-list) {
+    opacity: 0;
+  }
+}

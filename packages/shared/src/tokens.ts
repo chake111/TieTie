@@ -1,18 +1,22 @@
 export const CANVAS_TOKENS = {
-  background: "#F9FAFB",
-  dotColor: "#CBD5E1",
+  background: "#F6FAFF",
+  dotColor: "#CBDCE9",
   dotRadius: 1.25,
   dotSpacing: 24,
-  accent: "#5B5CE6",
-  accentHover: "#4A4BD4",
-  accentRing: "rgba(91, 92, 230, 0.20)",
-  glassBackground: "rgba(255, 255, 255, 0.88)",
-  glassBorder: "rgba(15, 23, 42, 0.08)",
+  accent: "#216ACB",
+  accentHover: "#17559F",
+  accentSoft: "#E2F1FF",
+  action: "#FFDA58",
+  actionHover: "#FFCE36",
+  brandInk: "#193630",
+  accentRing: "rgba(33, 106, 203, 0.18)",
+  glassBackground: "rgba(255, 255, 255, 0.96)",
+  glassBorder: "rgba(77, 122, 157, 0.20)",
   glassBlur: 12,
-  textPrimary: "#0F172A",
-  textBody: "#1E293B",
-  textSecondary: "#475569",
-  textMuted: "#64748B",
+  textPrimary: "#192F40",
+  textBody: "#21394C",
+  textSecondary: "#405B72",
+  textMuted: "#526B80",
   danger: "#F43F5E",
   fontSans:
     "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, -apple-system, sans-serif",
@@ -22,25 +26,25 @@ const cardBorder = "rgba(15, 23, 42, 0.08)";
 export const CARD_TONES = {
   yellow: {
     className: "tone-card-yellow",
-    fill: "#FEF08A",
+    fill: "#FFEA85",
     border: cardBorder,
     label: "柠檬黄",
   },
   pink: {
     className: "tone-card-pink",
-    fill: "#FBCFE8",
+    fill: "#FFC5D7",
     border: cardBorder,
     label: "樱花粉",
   },
   blue: {
     className: "tone-card-blue",
-    fill: "#BAE6FD",
+    fill: "#B9E3FF",
     border: cardBorder,
     label: "晴空蓝",
   },
   green: {
     className: "tone-card-green",
-    fill: "#BBF7D0",
+    fill: "#BFF2D8",
     border: cardBorder,
     label: "薄荷绿",
   },
@@ -118,6 +122,16 @@ export const AVATAR_TONES = {
   rose: { className: "tone-peer-rose", color: "#F43F5E" },
   amber: { className: "tone-peer-amber", color: "#F59E0B" },
 } as const;
+
+export const NOTE_FONTS = {
+  sans: "黑体",
+  hand: "手写",
+  serif: "宋体",
+  round: "圆体",
+  fang: "仿宋",
+  clerical: "隶书",
+} as const;
+export type NoteFont = keyof typeof NOTE_FONTS;
 
 export const FONT_SIZES = {
   sm: { className: "fs-sm", pixels: 13, lineHeight: 1.5 },

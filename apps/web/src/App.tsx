@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import { Tooltip } from "./components/Tooltip";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { RoomPage } from "./pages/RoomPage";
@@ -62,6 +63,7 @@ export function App() {
   const roomId = roomIdFromPath(path);
   return (
     <div onClick={onLinkClick}>
+      <Tooltip key={path} />
       {path === "/" ? (
         <HomePage navigate={navigate} />
       ) : roomId ? (

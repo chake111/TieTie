@@ -1,32 +1,39 @@
 :root {
-  --bg-canvas: #f9fafb;
-  --dot-color: #cbd5e1;
-  --accent: #5b5ce6;
-  --accent-hover: #4a4bd4;
-  --accent-ring: rgba(91, 92, 230, 0.2);
-  --glass-bg: rgba(255, 255, 255, 0.88);
-  --glass-border: rgba(15, 23, 42, 0.08);
-  --text-primary: #0f172a;
-  --text-body: #1e293b;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --bg-canvas: #f6faff;
+  --dot-color: #cbdce9;
+  --accent: #216acb;
+  --accent-hover: #17559f;
+  --accent-soft: #e2f1ff;
+  --action: #ffda58;
+  --action-hover: #ffce36;
+  --brand-ink: #193630;
+  --accent-ring: rgba(33, 106, 203, 0.18);
+  --glass-bg: rgba(255, 255, 255, 0.96);
+  --glass-border: rgba(77, 122, 157, 0.2);
+  --text-primary: #192f40;
+  --text-body: #21394c;
+  --text-secondary: #405b72;
+  --text-muted: #526b80;
   --danger: #f43f5e;
   --font-sans:
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
     system-ui, -apple-system, sans-serif;
+  --font-ui: "Segoe UI", "Noto Sans SC", var(--font-sans);
+  --size-control: 14px;
+  --size-compact: 13px;
 }
 
 .tone-card-yellow {
-  --card-fill: #fef08a;
+  --card-fill: #ffea85;
 }
 .tone-card-pink {
-  --card-fill: #fbcfe8;
+  --card-fill: #ffc5d7;
 }
 .tone-card-blue {
-  --card-fill: #bae6fd;
+  --card-fill: #b9e3ff;
 }
 .tone-card-green {
-  --card-fill: #bbf7d0;
+  --card-fill: #bff2d8;
 }
 .tone-card-white {
   --card-fill: #ffffff;
