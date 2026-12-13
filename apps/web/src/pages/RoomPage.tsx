@@ -81,8 +81,7 @@ export function RoomPage({
   const [room, setRoom] = useState<Room>();
   const [error, setError] = useState<"missing" | "unavailable">();
   const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
-  const [storageNotice, setStorageNotice] =
-    useState<ReturnType<typeof roomStorageNotice>>();
+  const [storageNotice, setStorageNotice] = useState<string>();
   const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
   const [showInviteLink, setShowInviteLink] = useState(false);
   const [presence, setPresence] = useState<RoomAwareness>();
@@ -397,9 +396,6 @@ export function RoomPage({
       <div className="room-chrome">
         <TopBar
           title={title}
-          expiry={
-            storageNotice?.kind === "expiry" ? storageNotice.text : undefined
-          }
           identity={identity}
           members={members}
           onNickname={renameIdentity}
@@ -414,8 +410,8 @@ export function RoomPage({
             void copyInvite();
           }}
         />
-        {storageNotice?.kind === "temporary" && (
-          <p className="room-storage-notice">{storageNotice.text}</p>
+        {storageNotice && (
+          <p className="room-storage-notice">{storageNotice}</p>
         )}
       </div>
       {room && status?.hasLoadedSnapshot ? (

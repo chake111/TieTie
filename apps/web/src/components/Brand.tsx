@@ -1,3 +1,15 @@
+export function BrandMark() {
+  return (
+    <img
+      src="/assets/tietie.svg"
+      className="brand-mark"
+      alt=""
+      width="48"
+      height="36"
+    />
+  );
+}
+
 export function Brand({ returnHome = false }: { returnHome?: boolean }) {
   return (
     <a
@@ -5,9 +17,8 @@ export function Brand({ returnHome = false }: { returnHome?: boolean }) {
       className="brand"
       aria-label={returnHome ? "返回入口页" : "贴贴板首页"}
     >
-      {returnHome && <span aria-hidden="true">‹</span>}
-      <span className="brand-mark" aria-hidden="true" />
-      <span>贴贴板</span>
+      <BrandMark />
+      <span className="wordmark">TieTie</span>
     </a>
   );
 }

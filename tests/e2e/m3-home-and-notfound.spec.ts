@@ -56,6 +56,7 @@ test("shares the canonical room link and reloads the creator tab", async ({
   await share.click();
   const manual = page.locator("#invite-url");
   await expect(manual).toHaveValue(invite);
+  await expect(page.getByText("邀请链接已复制")).toBeHidden();
   await page.reload();
   await expect(stage(page)).toBeVisible();
   await expect(title).toHaveText("邀请刷新测试");
@@ -70,7 +71,7 @@ test("creates an empty board, joins by identifier and link, and keeps a removabl
   const link = page.url();
   const id = room.split("/").at(-1)!;
   await expect(notes(page)).toHaveCount(0);
-  await expect(page.getByText(/闲置 30 天/)).toBeVisible();
+  await expect(page.getByText(/闲置 30 天/)).toHaveCount(0);
 
   await page.getByRole("button", { name: "快捷键" }).click();
   await expect(page.getByRole("dialog", { name: "快捷键说明" })).toBeVisible();
@@ -94,10 +95,28 @@ test("creates an empty board, joins by identifier and link, and keeps a removabl
   await expect(stage(page)).toBeVisible();
 
   await page.getByRole("link", { name: "返回入口页" }).click();
-  await expect(page.getByText(/闲置 30 天/)).toBeVisible();
   const recent = page.getByRole("listitem");
   await expect(recent).toContainText("旅行清单");
-  await expect(recent).toContainText(id);
+  await page.getByRole("button", { name: /保存期限，闲置 30 天/ }).click();
+  await expect(page.locator("#retention-info")).toContainText(
+    "空白板闲置 24 小时",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#retention-info")).toBeHidden();
+  await expect(recent).not.toContainText(id);
+  const organize = recent.getByRole("button", { name: /整理白板/ });
+  await organize.click();
+  await expect(page.getByRole("dialog")).not.toContainText(id);
+  const name = page.getByLabel("白板名称", { exact: true });
+  await expect(name).toBeFocused();
+  await name.fill("\u200e");
+  await expect(
+    page.getByRole("button", { name: "保存", exact: true }),
+  ).toBeDisabled();
+  await name.fill("旅行清单 · \u200e最新");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(organize).toBeFocused();
+  await expect(recent).toContainText("旅行清单 · 最新");
   await expect(recent.locator("time")).toBeVisible();
   const join = page.getByRole("textbox", { name: "白板链接或房间 ID" });
   await join.fill("无效地址");
@@ -107,6 +126,7 @@ test("creates an empty board, joins by identifier and link, and keeps a removabl
   await join.press("Enter");
   await expect(stage(page)).toBeVisible();
   await expect(page).toHaveURL(link);
+  await expect(title).toHaveText("旅行清单 · 最新");
 
   await page.goBack();
   await expect(join).toBeVisible();
@@ -114,7 +134,9 @@ test("creates an empty board, joins by identifier and link, and keeps a removabl
   await page.getByRole("button", { name: "加入房间" }).click();
   await expect(stage(page)).toBeVisible();
   await page.getByRole("link", { name: "返回入口页" }).click();
-  await recent.getByRole("button", { name: "从最近访问列表移除" }).click();
+  await organize.click();
+  await page.getByRole("button", { name: "从最近访问列表移除" }).click();
+  await page.getByRole("button", { name: "确认移除" }).click();
   await expect(recent).toHaveCount(0);
   await page.reload();
   await expect(recent).toHaveCount(0);
@@ -141,8 +163,10 @@ test("keeps visits from both tabs and respects removal while the other board sta
   await expect(recent).toHaveCount(2);
   await recent
     .filter({ has: a.locator(`a[href="${roomB}"]`) })
-    .getByRole("button", { name: "从最近访问列表移除" })
+    .getByRole("button", { name: /整理白板/ })
     .click();
+  await a.getByRole("button", { name: "从最近访问列表移除" }).click();
+  await a.getByRole("button", { name: "确认移除" }).click();
 
   await b.getByRole("button", { name: "编辑白板标题" }).click();
   const title = b.getByRole("textbox", { name: "编辑白板标题" });
@@ -207,21 +231,50 @@ test("keeps recent visits during navigation with local storage disabled", async 
 });
 
 composeOnlyTest(
-  "shows disabled cleanup from a Compose environment configured with TTL zero",
+  "shows disabled cleanup on the homepage when TTL is zero",
   async ({ browser }) => {
     composeOnlyTest.setTimeout(180_000);
     await withCompose(
       async ({ origin }) => {
         await withGuest(browser, origin, async (page) => {
+          const config = page.waitForResponse("**/api/config");
           await page.goto("/");
-          const message = page.getByText("当前实例已关闭自动过期清理");
+          const response = await config;
+          expect(await response.json()).toMatchObject({ roomIdleTtlDays: 0 });
+          const message = page.getByText(/已关闭闲置白板自动清理/);
+          await page.getByRole("button", { name: "保存期限" }).click();
           await expect(message).toBeVisible();
+          await page.keyboard.press("Escape");
           await page.getByRole("button", { name: "新建白板" }).click();
           await expect(stage(page)).toBeVisible();
-          await expect(message).toBeVisible();
+          await expect(message).toHaveCount(0);
         });
       },
       { idleTtlDays: 0 },
     );
   },
 );
+
+test("keeps changes to different fields made from two open organizers", async ({
+  page,
+  context,
+}) => {
+  await createBoard(page);
+  await page.getByRole("link", { name: "返回入口页" }).click();
+  const other = await context.newPage();
+  await other.goto("/");
+  for (const tab of [page, other])
+    await tab.getByRole("button", { name: /整理白板/ }).click();
+  await other.getByRole("button", { name: "已完成", exact: true }).click();
+  await other.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(other.getByRole("dialog")).toBeHidden();
+  await page.getByLabel("用途", { exact: true }).fill("旅行");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.reload();
+  await page.getByRole("button", { name: /整理白板/ }).click();
+  await expect(page.getByLabel("用途", { exact: true })).toHaveValue("旅行");
+  await expect(
+    page.getByRole("button", { name: "已完成", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+});

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isRoomId } from "@tietie/shared";
+import { BoardIcon } from "./BoardIcon";
 
 export function CreateRoomButton({
   navigate,
@@ -23,6 +24,20 @@ export function CreateRoomButton({
         method: "POST",
         signal: request.signal,
       });
+      if (response.status === 429) {
+        const delay = Number(response.headers.get("Retry-After"));
+        const retry =
+          delay > 3600
+            ? Math.ceil(delay / 3600) + " 小时后"
+            : delay > 60
+              ? Math.ceil(delay / 60) + " 分钟后"
+              : delay > 0
+                ? Math.ceil(delay) + " 秒后"
+                : "稍后";
+        if (!request.signal.aborted)
+          setError("新建白板过于频繁，请" + retry + "再试。");
+        return;
+      }
       if (response.status === 503) {
         const failure: { code?: string } = await response.json();
         if (failure.code === "STORAGE_CAPACITY_EXCEEDED") {
@@ -58,7 +73,8 @@ export function CreateRoomButton({
         disabled={creating}
         onClick={createRoom}
       >
-        {creating ? "正在建房…" : "新建白板"}
+        <BoardIcon name="plus" size={18} />
+        {creating ? "正在创建…" : "新建白板"}
       </button>
       {error && (
         <p role="alert" className="landing-error">

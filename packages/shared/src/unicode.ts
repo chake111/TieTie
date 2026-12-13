@@ -31,6 +31,10 @@ export function sanitizeNickname(value: unknown): string {
   return cleanSingleLine(value, TEXT_LIMITS.nickname);
 }
 
+export function sanitizeTitle(value: unknown): string {
+  return cleanSingleLine(value, TEXT_LIMITS.title);
+}
+
 export function normalizeTitle(value: unknown): string {
-  return cleanSingleLine(value, TEXT_LIMITS.title) || UNTITLED_BOARD;
+  return sanitizeTitle(value) || UNTITLED_BOARD;
 }

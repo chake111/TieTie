@@ -5,8 +5,19 @@ import { App } from "./App";
 
 afterEach(cleanup);
 
-it("renders the TieTie heading in the browser DOM", () => {
+it("shows the TieTie home link, creation prompt and primary action", () => {
   render(<App />);
 
-  expect(screen.getByRole("heading", { name: "贴贴板" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "贴贴板首页" })).toHaveTextContent(
+    "TieTie",
+  );
+  expect(
+    screen.getByRole("heading", { name: /今天，想\s*贴点什么\s*？/, level: 1 }),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "新建白板" })).toBeEnabled();
+  expect(
+    screen.getByRole("textbox", {
+      name: "白板链接或房间 ID，或最近访问的名称",
+    }),
+  ).toBeVisible();
 });
