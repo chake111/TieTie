@@ -104,6 +104,22 @@ export async function addNote(
   return notes(page).nth((await notes(page).count()) - 1);
 }
 
+// Following the caret in a long note can leave the next target off screen.
+export async function revealNoteStart(note: Locator) {
+  const mouse = note.page().mouse;
+  for (let i = 0; i < 20; i++) {
+    const target = await note.boundingBox();
+    if (!target) throw Error("Missing note");
+    if (target.y >= 125 && target.y < 560) return;
+    const dy = Math.max(-260, Math.min(260, 260 - target.y));
+    await mouse.move(990, 360);
+    await mouse.down({ button: "middle" });
+    await mouse.move(990, 360 + dy, { steps: 2 });
+    await mouse.up({ button: "middle" });
+  }
+  throw Error("Note did not enter the viewport");
+}
+
 export async function watchBrowser(page: Page) {
   const csp: string[] = [];
   const errors: string[] = [];
@@ -166,18 +182,24 @@ export async function waitForAck(
 export async function controlNetwork(page: Page) {
   let offline = false;
   let active: WebSocketRoute | undefined;
+  let server: WebSocketRoute | undefined;
   await page.routeWebSocket("**/ws/*", (socket) => {
     if (offline) {
       void socket.close({ code: 1001 });
     } else {
       active = socket;
-      socket.connectToServer();
+      server = socket.connectToServer();
     }
   });
   return {
     async disconnect() {
       offline = true;
-      await active?.close({ code: 1001 });
+      // Tell the app it lost the connection. The real browser socket
+      // requires a client-initiated close code on the server-facing half.
+      await Promise.all([
+        active?.close({ code: 1001 }),
+        server?.close({ code: 1000 }),
+      ]);
       await page.context().setOffline(true);
     },
     async reconnect() {

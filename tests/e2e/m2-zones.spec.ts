@@ -29,6 +29,108 @@ async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
   await page.mouse.up();
 }
 
+test("a new zone moves from its visible outline and title grip, leaving the interior for selection", async ({
+  page,
+}) => {
+  await createBoard(page);
+  await page.getByRole("button", { name: "分区", exact: true }).click();
+  await stage(page).click({ position: { x: 310, y: 90 } });
+  const zone = zones(page);
+  const heading = title(page);
+  await expect(heading).toHaveAccessibleDescription(
+    "拖动标题或边框，只移动背景",
+  );
+  await expect(heading).toHaveCSS("content", /只移动背景/, {
+    pseudo: "after",
+  });
+  await expect(heading).toHaveCSS("cursor", "move");
+  const start = await box(zone);
+  expect(start).toMatchObject({ width: 440, height: 680 });
+  await drag(page, start.x - 1, start.y + 120, 40, 20);
+  await expect.poll(async () => (await box(zone)).x).toBe(start.x + 40);
+
+  const grip = await box(heading);
+  await drag(page, grip.x + 14, grip.y + grip.height / 2, -40, -20);
+  await expect.poll(() => box(zone)).toEqual(start);
+
+  await drag(page, start.x + 90, start.y + 120, 40, 20);
+  await expect(zone).not.toHaveClass(/is-selected/);
+  await expect(heading).toHaveCSS("content", "none", { pseudo: "after" });
+  expect(await box(zone)).toEqual(start);
+  await drag(page, start.x + 160, start.y, 30, 25);
+  await expect.poll(async () => (await box(zone)).y).toBe(start.y + 25);
+});
+
+test("draws a local zone preview around existing notes and commits one shared action on release", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const room = await createBoard(page);
+  await addNote(page, 245, 240, "去看展");
+  await addNote(page, 536, 240, "去公园");
+  await withGuest(browser, baseURL, async (guest) => {
+    await openBoard(guest, room);
+    await expect(notes(guest)).toHaveCount(2);
+    const preview = page.locator(".selection-marquee");
+    const bounds = { x: 190, y: 150, width: 610, height: 340 };
+    await page.keyboard.press("f");
+    await page.mouse.move(190, 150);
+    await page.mouse.down();
+    await page.mouse.move(800, 490, { steps: 6 });
+    await expect(preview).toBeVisible();
+    expect(await box(preview)).toEqual(bounds);
+    await expect(zones(page)).toHaveCount(0);
+    await expect(zones(guest)).toHaveCount(0);
+    await page.mouse.up();
+    await expect(preview).toBeHidden();
+    await expect(zones(page)).toHaveClass(/is-selected/);
+    expect(await box(zones(page))).toEqual(bounds);
+    await expect(zones(guest)).toHaveCount(1);
+    expect(await box(zones(guest))).toEqual(bounds);
+    await page.keyboard.press("Control+z");
+    await expect(zones(guest)).toHaveCount(0);
+    await expect(notes(guest)).toHaveCount(2);
+    await page.keyboard.press("Control+y");
+    await expect(zones(guest)).toHaveCount(1);
+    expect(await box(zones(guest))).toEqual(bounds);
+  });
+});
+
+test("cancels drawing on Escape and anchors small reverse drags at the starting corner", async ({
+  page,
+}) => {
+  await createBoard(page);
+  const preview = page.locator(".selection-marquee");
+  await page.keyboard.press("f");
+  await page.mouse.move(780, 460);
+  await page.mouse.down();
+  await page.mouse.move(210, 160);
+  await expect(preview).toBeVisible();
+  expect(await box(preview)).toEqual({
+    x: 210,
+    y: 160,
+    width: 570,
+    height: 300,
+  });
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await page.mouse.up();
+  await expect(zones(page)).toHaveCount(0);
+  await page.keyboard.press("f");
+  await drag(page, 780, 460, -35, -50);
+  await expect(zones(page)).toHaveCount(1);
+  expect(await box(zones(page))).toEqual({
+    x: 540,
+    y: 280,
+    width: 240,
+    height: 180,
+  });
+  await expect(title(page)).toHaveCSS("content", /只移动背景/, {
+    pseudo: "after",
+  });
+});
+
 test("keeps zone backgrounds below notes and arrows and lets the interior pan the viewport", async ({
   page: a,
   browser,

@@ -17,7 +17,7 @@ test("the built page and stylesheet load under the server CSP", async ({
 
   await expect(page.getByRole("link", { name: "贴贴板首页" })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "今天，想贴点什么？", level: 1 }),
+    page.getByRole("heading", { name: /^今天，想\s*贴点什么\s*？$/, level: 1 }),
   ).toBeVisible();
   for (const selector of [".brand-mark", ".home-drawing"]) {
     await expect
