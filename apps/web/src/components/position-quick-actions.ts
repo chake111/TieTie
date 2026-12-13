@@ -117,7 +117,8 @@ export function positionQuickActions(bar: HTMLDivElement | null) {
         x = dockX;
         y = end + gap;
       } else if (rect.right + gap + barRect.width < viewport.right - gap) {
-        x = rect.right + gap;
+        // Stay clear of neighbouring notes when the left dock is occupied.
+        x = Math.max(rect.right + gap, viewport.right - barRect.width - 16);
         y = top;
       }
     }
