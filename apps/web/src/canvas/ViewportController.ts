@@ -2,6 +2,8 @@ import { CANVAS_TOKENS, FIT_ZOOM, VIEWPORT_ZOOM } from "@tietie/shared";
 import type { Viewport } from "../store/ui-store";
 import { clamp, type Box, type Point } from "./actions";
 
+const controlGap = 12;
+
 export class ViewportController {
   #value: Viewport;
   #idleTimer: number | undefined;
@@ -34,6 +36,47 @@ export class ViewportController {
     this.#change({ x, y, zoom: this.#value.zoom });
   }
 
+  reveal(node: Element | Range): void {
+    const stage = this.stage.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    if (!box.height) return;
+    const gap = controlGap;
+    // A note may be several screens tall. If it cannot fit, keep the
+    // user's position on that axis instead of jumping to the first line.
+    const left =
+      box.width > stage.width - gap * 2
+        ? box.left
+        : clamp(box.left, stage.left + gap, stage.right - gap - box.width);
+    const { top, bottom } = this.#visibleRows(stage, left, left + box.width);
+    const y =
+      box.height > bottom - top
+        ? box.top
+        : clamp(box.top, top, bottom - box.height);
+    if (left !== box.left || y !== box.top)
+      this.pan(this.#value.x + left - box.left, this.#value.y + y - box.top);
+  }
+
+  // Fit considers the entire viewport. A single editor only needs clearance
+  // from controls that overlap its horizontal span.
+  #visibleRows(stage: DOMRect, left = stage.left, right = stage.right) {
+    const gap = controlGap;
+    let top = stage.top + gap;
+    let bottom = stage.bottom - gap;
+    const controls = this.stage
+      .closest(".room-page")
+      ?.querySelectorAll(
+        ".room-heading, .room-topbar-actions, .status-banner, .bottom-toolbar, .zoom-controls",
+      );
+    for (const control of controls ?? []) {
+      const rect = control.getBoundingClientRect();
+      if (rect.right < left - gap || rect.left > right + gap) continue;
+      if (control.matches(".zoom-controls"))
+        bottom = Math.min(bottom, rect.top - gap);
+      else top = Math.max(top, rect.bottom + gap);
+    }
+    return { top, bottom };
+  }
+
   zoomBy(delta: number): void {
     const { width, height } = this.stage.getBoundingClientRect();
     this.#zoomAt(this.#value.zoom + delta, width / 2, height / 2);
@@ -48,12 +91,15 @@ export class ViewportController {
     const top = Math.min(...boxes.map(({ y }) => y));
     const right = Math.max(...boxes.map(({ x, w }) => x + w));
     const bottom = Math.max(...boxes.map(({ y, h }) => y + h));
-    const { width, height } = this.stage.getBoundingClientRect();
-    const {
-      horizontal,
-      top: topPadding,
-      bottom: bottomPadding,
-    } = FIT_ZOOM.padding;
+    const stage = this.stage.getBoundingClientRect();
+    const { width, height } = stage;
+    const visible = this.#visibleRows(stage);
+    const { horizontal } = FIT_ZOOM.padding;
+    const topPadding = Math.max(FIT_ZOOM.padding.top, visible.top - stage.top);
+    const bottomPadding = Math.max(
+      FIT_ZOOM.padding.bottom,
+      stage.bottom - visible.bottom,
+    );
     const zoom = clamp(
       Math.min(
         (width - 2 * horizontal) / Math.max(1, right - left),
@@ -77,11 +123,14 @@ export class ViewportController {
   }
 
   #wheel = (event: WheelEvent): void => {
-    if (
-      event.target instanceof Element &&
-      event.target.closest(".shape-editor, .comment-editor")
-    )
-      return;
+    if (event.target instanceof Element) {
+      const body = event.target.closest(".comment-body");
+      if (
+        event.target.closest(".shape-editor, .comment-editor") ||
+        (body && body.scrollHeight > body.clientHeight)
+      )
+        return;
+    }
     event.preventDefault();
     const bounds = this.stage.getBoundingClientRect();
     const factor =

@@ -27,9 +27,9 @@ test("merges concurrent text and undoes only the local text session and canvas a
 }) => {
   const aErrors = await watchBrowser(a);
   const room = await createBoard(a);
-  const a1 = await addNote(a, 200, 210, "ABC");
+  const a1 = await addNote(a, 320, 210, "ABC");
   const a2 = await addNote(a, 570, 210, "N2");
-  await addNote(a, 200, 460, "N4");
+  await addNote(a, 320, 460, "N4");
   await a.getByRole("button", { name: "连线", exact: true }).click();
   await a1.click({ position: { x: 22, y: 22 } });
   await a2.click({ position: { x: 22, y: 22 } });

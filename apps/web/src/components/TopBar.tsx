@@ -1,20 +1,16 @@
-import { useState } from "react";
-import {
-  AVATAR_TONES,
-  sanitizeNickname,
-  TEXT_LIMITS,
-  type AvatarColor,
-} from "@tietie/shared";
+import { TEXT_LIMITS } from "@tietie/shared";
+import { useEffect, useRef, useState } from "react";
+import { Participants } from "./Participants";
 import { PlainCollaborativeTextEditor } from "../canvas/PlainCollaborativeTextEditor";
 import type { Identity } from "../store/identity-store";
 import type { OnlineMember } from "../sync/awareness";
 import type { SyncStatus } from "../sync/sync-client";
 import type { UndoController } from "../sync/undo-controller";
-import { Brand } from "./Brand";
+import { BrandMark } from "./Brand";
+import { BoardIcon } from "./BoardIcon";
 
 interface TopBarProps {
   title: string;
-  expiry?: string;
   identity: Identity;
   members: readonly OnlineMember[];
   onNickname(value: string): void;
@@ -25,7 +21,7 @@ interface TopBarProps {
   onEdit(): void;
   onExit(): void;
   onLimit(): void;
-  onInvite(): void;
+  onInvite(button: HTMLButtonElement): void;
 }
 
 function statusText(status: SyncStatus | undefined): string {
@@ -40,98 +36,17 @@ function statusText(status: SyncStatus | undefined): string {
   return "连接中";
 }
 
-function Avatar({ nickname, color }: { nickname: string; color: AvatarColor }) {
-  // eslint-disable-next-line security/detect-object-injection -- color is a normalized avatar token.
-  const tone = AVATAR_TONES[color];
-  return (
-    <span
-      role="img"
-      aria-label={nickname}
-      title={nickname}
-      className={`member-avatar ${tone.className}`}
-    >
-      {Array.from(nickname)[0]}
-    </span>
-  );
-}
-
-function Participants({
-  identity,
-  members,
-  onNickname,
-}: Pick<TopBarProps, "identity" | "members" | "onNickname">) {
-  const [draft, setDraft] = useState<string>();
-  const visiblePeers = members.slice(0, 3);
-  const extra = members.slice(3);
-  return (
-    <div className="member-controls">
-      <div className="member-list" role="group" aria-label="在线成员">
-        <button
-          type="button"
-          className="member-edit-button"
-          aria-label="修改访客昵称"
-          aria-expanded={draft !== undefined}
-          onClick={() =>
-            setDraft(draft === undefined ? identity.nickname : undefined)
-          }
-        >
-          <Avatar {...identity} />
-        </button>
-        {visiblePeers.map((member) => (
-          <Avatar key={member.sessionId} {...member} />
-        ))}
-        {extra.length > 0 && (
-          <details className="extra-members">
-            <summary className="member-avatar extra-members-toggle">
-              +{extra.length}
-            </summary>
-            <ul>
-              {extra.map((member) => (
-                <li key={member.sessionId}>
-                  <Avatar {...member} />
-                  {member.nickname}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </div>
-      {draft !== undefined && (
-        <form
-          className="nickname-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (sanitizeNickname(draft)) {
-              onNickname(draft);
-              setDraft(undefined);
-            }
-          }}
-        >
-          <label htmlFor="visitor-name">访客昵称</label>
-          <input
-            id="visitor-name"
-            value={draft}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setDraft(undefined);
-            }}
-          />
-          <button
-            className="primary-button"
-            type="submit"
-            disabled={!sanitizeNickname(draft)}
-          >
-            保存昵称
-          </button>
-        </form>
-      )}
-    </div>
-  );
+function SyncLabel() {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaiting(true), 450);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return waiting ? <span>同步中</span> : <span className="sr-only">在线</span>;
 }
 
 export function TopBar({
   title,
-  expiry,
   identity,
   members,
   onNickname,
@@ -144,10 +59,19 @@ export function TopBar({
   onLimit,
   onInvite,
 }: TopBarProps) {
+  const restoreTitleFocus = useRef(false);
   return (
     <header className="room-topbar">
       <div className="room-heading">
-        <Brand returnHome />
+        <a
+          className="board-back"
+          href="/"
+          aria-label="返回入口页"
+          data-tip="返回入口页"
+        >
+          <BrandMark />
+          <span className="wordmark">TieTie</span>
+        </a>
         <span className="room-divider" aria-hidden="true" />
         <div className="room-title-group">
           {editing && undo ? (
@@ -158,25 +82,30 @@ export function TopBar({
               ariaLabel="编辑白板标题"
               className="board-title board-title-editor"
               multiline={false}
-              onExit={onExit}
+              onExit={(reason) => {
+                restoreTitleFocus.current = reason === "done";
+                onExit();
+              }}
               onLimit={onLimit}
             />
           ) : (
             <button
               type="button"
+              ref={(button) => {
+                if (button && restoreTitleFocus.current) {
+                  restoreTitleFocus.current = false;
+                  button.focus({ preventScroll: true });
+                }
+              }}
               className="board-title"
-              title={title}
+              data-tip={title}
               aria-label="编辑白板标题"
               onClick={onEdit}
               disabled={!canEdit}
             >
-              {title}
+              <span>{title}</span>
+              <BoardIcon name="edit" size={14} />
             </button>
-          )}
-          {expiry && (
-            <small className="room-expiry" title={expiry}>
-              {expiry}
-            </small>
           )}
         </div>
       </div>
@@ -186,19 +115,33 @@ export function TopBar({
           members={members}
           onNickname={onNickname}
         />
+        <span className="room-divider" aria-hidden="true" />
         <span
           role="status"
           className={`connection-status connection-${status?.state.toLowerCase() ?? "connecting"}`}
         >
-          <span className="connection-dot" aria-hidden="true" />
-          {statusText(status)}
+          {status?.state !== "CONNECTED" && (
+            <span className="connection-dot" aria-hidden="true" />
+          )}
+          {status?.state === "CONNECTED" &&
+          status.hasLoadedSnapshot &&
+          status.hasUnsyncedChanges ? (
+            <SyncLabel />
+          ) : status?.state === "CONNECTED" ? (
+            <span className="sr-only">在线，已同步</span>
+          ) : (
+            statusText(status)
+          )}
         </span>
         <button
           type="button"
           className="primary-button invite-button"
-          onClick={onInvite}
+          aria-label="邀请协作"
+          data-tip="复制链接邀请协作"
+          onClick={(event) => onInvite(event.currentTarget)}
         >
-          邀请协作
+          <BoardIcon name="link" size={14} />
+          <span>邀请协作</span>
         </button>
       </div>
     </header>

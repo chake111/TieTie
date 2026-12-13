@@ -1,9 +1,11 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type PointerEvent,
 } from "react";
 import { useStore } from "zustand";
@@ -19,8 +21,11 @@ import {
   type StrokeColor,
 } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
-import { ShortcutsModal } from "../components/ShortcutsModal";
+import { BoardIcon } from "../components/BoardIcon";
+import { toolShortcuts } from "../components/shortcut-keys";
+import { ShortcutsPanel } from "../components/ShortcutsPanel";
 import {
+  chooseTool,
   selectObjects,
   type RoomUiStore,
   type Tool,
@@ -42,6 +47,7 @@ import {
   resizeObject,
   roomHasSpace,
   updateObjectGeometry,
+  zoneBounds,
   type Box,
   type Corner,
   type ObjectRoot,
@@ -79,6 +85,7 @@ type ObjectGesture = {
 };
 type GroupGesture = {
   kind: "group";
+  pressedId: string;
   pointerId: number;
   origin: Point;
   zoom: number;
@@ -89,6 +96,7 @@ type GroupGesture = {
 };
 type MarqueeGesture = {
   kind: "marquee";
+  tool: "select" | "zone";
   pointerId: number;
   origin: Point;
   worldOrigin: Point;
@@ -116,6 +124,7 @@ interface CanvasStageProps {
   canDelete: boolean;
   canSelectText: boolean;
   selectedArrowId: string | undefined;
+  onCancelNote(): void;
   onDuplicate(ids: ReadonlySet<string>): void;
   reactions: ReactionDirectory;
   bursts: readonly ReactionBurst[];
@@ -123,17 +132,22 @@ interface CanvasStageProps {
   onBurstEnd(id: number): void;
 }
 
-const keys = new Map<string, Tool>([
-  ["v", "select"],
-  ["h", "hand"],
-  ["n", "note"],
-  ["r", "rect"],
-  ["o", "circle"],
-  ["f", "zone"],
-  ["l", "arrow"],
-  ["p", "pen"],
-  ["c", "comment"],
-]);
+const keys = new Map<string, Tool>(
+  toolShortcuts.map(([id, , key]) => [key.toLowerCase(), id]),
+);
+
+// When a focused control unmounts, the browser retargets keys to body.
+// Keep the previous surface until a new pointer or focus action takes over.
+function shortcutSurface(node: Element) {
+  if (node.closest(".property-panel, .comment-heading button,.history-action"))
+    return "properties";
+  if (
+    node.closest(".canvas-viewport") &&
+    !node.closest(".reaction-pills, .comment-draft")
+  )
+    return "canvas";
+  return "control";
+}
 
 function pointAt(event: Pick<PointerEvent, "clientX" | "clientY">): Point {
   return { x: event.clientX, y: event.clientY };
@@ -159,6 +173,7 @@ export function CanvasStage({
   canDelete,
   canSelectText,
   selectedArrowId,
+  onCancelNote,
   onDuplicate,
   reactions,
   bursts,
@@ -166,6 +181,8 @@ export function CanvasStage({
   onBurstEnd,
 }: CanvasStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const helpButton = useRef<HTMLButtonElement>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const worldRef = useRef<HTMLDivElement>(null);
   const cursorsRef = useRef<HTMLDivElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
@@ -180,6 +197,7 @@ export function CanvasStage({
     gestureView.current = view;
   }, [view]);
   const spacePressed = useRef(false);
+  const lastSurface = useRef<ReturnType<typeof shortcutSurface>>("canvas");
   const nodes = useRef(new Map<string, HTMLElement>());
   const zoneNodes = useRef(new Map<string, HTMLElement>());
   const strokeNodes = useRef(new Map<string, SVGGElement>());
@@ -273,21 +291,119 @@ export function CanvasStage({
     };
   }, [ui]);
 
+  // Undo may shrink an auto-growing note after the editor has already closed.
+  // Follow only a visible local selection, never a peer's history.
   useEffect(() => {
-    if (!presence || !cursorsRef.current) return;
-    const overlay = new CursorOverlay(cursorsRef.current, presence);
-    return () => overlay.destroy();
-  }, [presence]);
+    let frame = 0;
+    function beforeHistory(tx: Y.Transaction) {
+      if (!tx.local || !(tx.origin instanceof Y.UndoManager)) return;
+      const { selected, editing } = ui.getState();
+      if (editing || selected?.kind !== "objects" || selected.ids.size !== 1)
+        return;
+      const [id] = selected.ids;
+      const note = id && nodes.current.get(id);
+      const stage = stageRef.current;
+      if (!note || !stage || !note.matches(".sticky-note")) return;
+      const before = note.getBoundingClientRect();
+      const area = stage.getBoundingClientRect();
+      if (
+        before.bottom <= area.top ||
+        before.top >= area.bottom ||
+        before.left >= area.right ||
+        before.right <= area.left
+      )
+        return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!note.isConnected || ui.getState().selected !== selected) return;
+        const after = note.getBoundingClientRect();
+        if (after.height < before.height && after.bottom < area.top + 48)
+          viewportRef.current?.reveal(note);
+      });
+    }
+    doc.on("beforeTransaction", beforeHistory);
+    return () => {
+      doc.off("beforeTransaction", beforeHistory);
+      cancelAnimationFrame(frame);
+    };
+  }, [doc, ui]);
+
+  // Follow local input, not remote updates or scroll gestures.
+  useLayoutEffect(() => {
+    if (editing?.root !== "elements") return;
+    const editor = nodes.current.get(editing.id)?.querySelector(".note-editor");
+    if (!editor) return;
+    let frame = 0;
+    function follow() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const selection = document.getSelection();
+        if (!selection?.rangeCount || !editor?.contains(selection.focusNode))
+          return;
+        const caret = selection.getRangeAt(0).cloneRange();
+        if (selection.focusNode)
+          caret.setStart(selection.focusNode, selection.focusOffset);
+        caret.collapse(true);
+        const note = editor.closest(".sticky-note");
+        const stageHeight = stageRef.current?.clientHeight ?? 0;
+        if (note && note.getBoundingClientRect().height < stageHeight - 165)
+          viewportRef.current?.reveal(note);
+        else
+          viewportRef.current?.reveal(
+            caret.getBoundingClientRect().height ? caret : editor,
+          );
+      });
+    }
+    const events = new AbortController();
+    for (const type of ["input", "paste", "keyup", "compositionend"])
+      editor.addEventListener(type, follow, { signal: events.signal });
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest(
+            ".font-choice,.typeface-list button,.history-action",
+          )
+        )
+          follow();
+      },
+      { signal: events.signal },
+    );
+    return () => {
+      events.abort();
+      cancelAnimationFrame(frame);
+    };
+  }, [editing]);
+  useLayoutEffect(() => {
+    if (editing?.root !== "elements") return;
+    const target = nodes.current.get(editing.id);
+    if (target) viewportRef.current?.reveal(target);
+  }, [editing]);
+  useLayoutEffect(() => {
+    if (!commentDraft) return;
+    const target = stageRef.current?.querySelector(".comment-draft");
+    if (target) viewportRef.current?.reveal(target);
+  }, [commentDraft]);
 
   useEffect(() => {
+    if (!presence || !cursorsRef.current) return;
+    const overlay = new CursorOverlay(cursorsRef.current, presence, ui);
+    return () => overlay.destroy();
+  }, [presence, ui]);
+
+  useLayoutEffect(() => {
     const active = gestureRef.current;
-    if (tool === "pen" || active?.kind !== "pen") return;
+    if (active?.kind === "pen" && tool !== "pen") {
+      penPreview.current?.setAttribute("d", "");
+    } else if (active?.kind === "marquee" && active.tool !== tool) {
+      if (marqueeRef.current) paintMarquee(marqueeRef.current);
+    } else return;
     gestureRef.current = undefined;
     const stage = stageRef.current;
     if (stage?.hasPointerCapture(active.pointerId)) {
       stage.releasePointerCapture(active.pointerId);
     }
-    penPreview.current?.setAttribute("d", "");
   }, [tool]);
 
   const registerNote = useCallback((id: string, node: HTMLElement | null) => {
@@ -353,21 +469,92 @@ export function CanvasStage({
     [view.elements],
   );
 
+  const closeHelp = useCallback(() => setHelpOpen(false), []);
+
+  const cancelAction = useEffectEvent(() => {
+    const gesture = gestureRef.current;
+    if (gesture) {
+      finishGesture(gesture.pointerId, false);
+      if (gesture.kind !== "pen" && gesture.kind !== "marquee") return;
+    }
+    ui.setState({
+      tool: "select",
+      selected: undefined,
+      arrowStart: undefined,
+      editing: undefined,
+    });
+  });
+
   useEffect(() => {
+    function rememberSurface(event: Event) {
+      const node = event.target;
+      if (!(node instanceof Element) || node === document.body) return;
+      // Shortcut help is transient. Closing it should resume the previous action.
+      if (node.closest(".shortcuts-panel, .zoom-controls > button")) return;
+      lastSurface.current = node.closest(".bottom-toolbar [aria-keyshortcuts]")
+        ? "canvas"
+        : shortcutSurface(node);
+    }
+
     function onKeyDown(event: KeyboardEvent): void {
       const target = event.target;
       if (
-        undo.isEditing ||
-        (target instanceof HTMLElement &&
-          target.closest(
-            "dialog, input, textarea, [contenteditable='plaintext-only']",
-          ))
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        undo.isEditing
       )
         return;
-      if (event.altKey) return;
+      const node = target instanceof Element ? target : null;
       const key = event.key.toLowerCase();
-      if (event.ctrlKey || event.metaKey) {
-        if (key === "a" && !canSelectText) {
+      const modifier = event.ctrlKey || event.metaKey;
+
+      // Text inputs keep their own selection, history and native editing keys.
+      if (node?.closest("dialog, form, input, textarea, [contenteditable]"))
+        return;
+      // Keep Space's native button activation until a pointer starts a pan.
+      if (!modifier && key === " " && target instanceof HTMLButtonElement) {
+        spacePressed.current = true;
+        return;
+      }
+      const popup = node?.closest(
+        ".extra-members, .reaction-picker, .invite-link, [aria-expanded=true]",
+      );
+      if (
+        !popup &&
+        !modifier &&
+        (key === "?" || key === "？" || (event.shiftKey && key === "/"))
+      ) {
+        event.preventDefault();
+        if (!event.repeat && !gestureRef.current) setHelpOpen((open) => !open);
+        return;
+      }
+      // A popup's trigger may retain focus while its contents are visible.
+      if (popup || node?.closest(".shortcuts-panel")) {
+        if (modifier && key === "d") event.preventDefault();
+        return;
+      }
+      if (key === "escape") {
+        if (!event.repeat) cancelAction();
+        return;
+      }
+      const surface =
+        node && node !== document.body
+          ? shortcutSurface(node)
+          : lastSurface.current;
+      const onCanvas = surface === "canvas";
+      const { tool, selected } = ui.getState();
+      const objectSelection =
+        onCanvas && tool === "select" ? selected : undefined;
+      if (modifier) {
+        if (event.shiftKey && key !== "z") return;
+        if (key === "d") {
+          event.preventDefault();
+          if (canEdit && objectSelection?.kind === "objects")
+            onDuplicate(objectSelection.ids);
+          return;
+        }
+        if (key === "a" && onCanvas && !canSelectText) {
           event.preventDefault();
           ui.setState({
             tool: "select",
@@ -375,44 +562,33 @@ export function CanvasStage({
             arrowStart: undefined,
           });
         }
-        const selected = ui.getState().selected;
-        if (canEdit && key === "d" && selected?.kind === "objects") {
-          event.preventDefault();
-          onDuplicate(selected.ids);
-        }
-        if (canEdit && (key === "z" || key === "y")) {
+        if (
+          canEdit &&
+          (onCanvas || surface === "properties") &&
+          (key === "z" || key === "y")
+        ) {
           event.preventDefault();
           if (key === "y" || event.shiftKey) undo.redo();
           else undo.undo();
         }
         return;
       }
-      if (key === " " && !(target instanceof HTMLButtonElement)) {
+      if (key === " ") {
         event.preventDefault();
         spacePressed.current = true;
         return;
       }
-      if (key === "escape") {
-        ui.setState({
-          tool: "select",
-          selected: undefined,
-          arrowStart: undefined,
-          editing: undefined,
-          commentDraft: undefined,
-        });
-        return;
-      }
-      const current = ui.getState().selected;
-      if (canDelete && current && (key === "delete" || key === "backspace")) {
+      if (key === "delete" || key === "backspace") {
+        if (!canDelete || !objectSelection) return;
         event.preventDefault();
-        deleteSelection(doc, undo, current);
+        deleteSelection(doc, undo, objectSelection);
         ui.setState({ selected: undefined, arrowStart: undefined });
         return;
       }
       const next = keys.get(key);
       if (next && (canEdit || next === "select" || next === "hand")) {
         event.preventDefault();
-        ui.setState({ tool: next, arrowStart: undefined });
+        chooseTool(ui, next);
       }
     }
 
@@ -422,10 +598,14 @@ export function CanvasStage({
     function clearSpace(): void {
       spacePressed.current = false;
     }
+    document.addEventListener("pointerdown", rememberSurface, true);
+    document.addEventListener("focusin", rememberSurface, true);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", releaseSpace);
     window.addEventListener("blur", clearSpace);
     return () => {
+      document.removeEventListener("pointerdown", rememberSurface, true);
+      document.removeEventListener("focusin", rememberSurface, true);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", releaseSpace);
       window.removeEventListener("blur", clearSpace);
@@ -450,7 +630,14 @@ export function CanvasStage({
       (event.button === 0 && (spacePressed.current || state.tool === "hand"))
     ) {
       event.preventDefault();
+      if (
+        spacePressed.current &&
+        document.activeElement instanceof HTMLButtonElement
+      ) {
+        document.activeElement.blur();
+      }
       event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.dataset.dragging = "";
       gestureRef.current = {
         kind: "pan",
         pointerId: event.pointerId,
@@ -498,35 +685,39 @@ export function CanvasStage({
       canEdit &&
       (state.tool === "note" ||
         state.tool === "rect" ||
-        state.tool === "circle" ||
-        state.tool === "zone")
+        state.tool === "circle")
     ) {
       const point = viewport.screenToWorld(pointAt(event));
       const tool = state.tool;
-      const id =
-        tool === "zone"
-          ? addZone(doc, undo, point, objectLimit)
-          : addElement(
-              doc,
-              undo,
-              point,
-              identity,
-              objectLimit,
-              tool === "note" ? "sticky" : tool,
-            );
+      // Keep the pending mouse down from blurring the newly mounted editor.
+      if (tool === "note") event.preventDefault();
+      const id = addElement(
+        doc,
+        undo,
+        point,
+        identity,
+        objectLimit,
+        tool === "note" ? "sticky" : tool,
+        state.stickyColor,
+        state.stickyFont,
+        state.stickyTypeface,
+        tool === "note",
+      );
       if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
       else
         ui.setState({
           tool: "select",
-          selected:
-            tool === "zone" ? { kind: "zone", id } : selectObjects([id]),
+          editing:
+            tool === "note" ? { root: "elements", id, fresh: true } : undefined,
+          selected: selectObjects([id]),
         });
     } else {
       ui.setState({ selected: undefined, arrowStart: undefined });
-      if (state.tool === "select") {
+      if (state.tool === "select" || (canEdit && state.tool === "zone")) {
         const origin = pointAt(event);
         gestureRef.current = {
           kind: "marquee",
+          tool: state.tool,
           pointerId: event.pointerId,
           origin,
           worldOrigin: viewport.screenToWorld(origin),
@@ -570,7 +761,7 @@ export function CanvasStage({
   );
 
   const beginGroupGesture = useCallback(
-    (ids: ReadonlySet<string>, event: PointerEvent) => {
+    (ids: ReadonlySet<string>, event: PointerEvent, pressedId: string) => {
       const viewport = viewportRef.current;
       if (!canEdit || !viewport) return;
       const { elements, strokes, comments } = gestureView.current;
@@ -581,6 +772,7 @@ export function CanvasStage({
       }
       gestureRef.current = {
         kind: "group",
+        pressedId,
         pointerId: event.pointerId,
         origin: pointAt(event),
         zoom: viewport.value.zoom,
@@ -604,7 +796,7 @@ export function CanvasStage({
       if (state.tool === "arrow") {
         if (!canEdit) return;
         if (!state.arrowStart) {
-          ui.setState({ arrowStart: id, selected: selectObjects([id]) });
+          ui.setState({ arrowStart: id, selected: undefined });
           return;
         }
         if (state.arrowStart === id) {
@@ -639,7 +831,7 @@ export function CanvasStage({
         return;
       }
       if (!corner && selected && selected.size > 1 && selected.has(id)) {
-        beginGroupGesture(selected, event);
+        beginGroupGesture(selected, event, id);
         return;
       }
       beginObjectGesture(
@@ -701,7 +893,7 @@ export function CanvasStage({
       state.selected?.kind === "objects" ? state.selected.ids : undefined;
     const ids = selected?.has(id) ? selected : new Set([id]);
     if (ids !== selected) ui.setState({ selected: selectObjects(ids) });
-    beginGroupGesture(ids, event);
+    beginGroupGesture(ids, event, id);
   }
 
   function paintGesture(gesture: ObjectGesture, box: Box): void {
@@ -779,7 +971,8 @@ export function CanvasStage({
     }
     if (gesture.kind === "marquee") {
       if (!viewport || (!gesture.selection && Math.hypot(dx, dy) < 3)) return;
-      gesture.selection = marqueeBounds(
+      const bounds = gesture.tool === "zone" ? zoneBounds : marqueeBounds;
+      gesture.selection = bounds(
         gesture.worldOrigin,
         viewport.screenToWorld(pointAt(event)),
       );
@@ -790,6 +983,7 @@ export function CanvasStage({
     if (!gesture.moved) {
       if (Math.hypot(dx, dy) < 3) return;
       event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.dataset.dragging = "";
       gesture.moved = true;
     }
     if (gesture.kind === "group") {
@@ -832,15 +1026,14 @@ export function CanvasStage({
     paintGesture(gesture, gesture.current);
   }
 
-  function finishGesture(
-    event: PointerEvent<HTMLDivElement>,
-    commit: boolean,
-  ): void {
+  function finishGesture(pointerId: number, commit: boolean): void {
     const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const stage = stageRef.current;
+    if (!stage || !gesture || gesture.pointerId !== pointerId) return;
     gestureRef.current = undefined;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
+    delete stage.dataset.dragging;
+    if (stage.hasPointerCapture(pointerId)) {
+      stage.releasePointerCapture(pointerId);
     }
     if (gesture.kind === "pen") {
       finishPen(gesture, commit);
@@ -848,8 +1041,19 @@ export function CanvasStage({
     }
     if (gesture.kind === "marquee") {
       if (marqueeRef.current) paintMarquee(marqueeRef.current);
+      if (!commit || gesture.tool !== ui.getState().tool) return;
       const selection = gesture.selection;
-      if (commit && selection) {
+      if (gesture.tool === "zone") {
+        if (!canEdit) return;
+        const id = addZone(
+          doc,
+          undo,
+          selection ?? gesture.worldOrigin,
+          objectLimit,
+        );
+        if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
+        else ui.setState({ tool: "select", selected: { kind: "zone", id } });
+      } else if (selection) {
         const hit = elements.flatMap(({ id }) => {
           const box = boxFor(id);
           return box && intersects(selection, box) ? [id] : [];
@@ -864,7 +1068,23 @@ export function CanvasStage({
       }
       return;
     }
-    if (gesture.kind === "pan" || !gesture.moved) return;
+    if (gesture.kind === "pan") {
+      if (!commit)
+        viewportRef.current?.pan(gesture.viewport.x, gesture.viewport.y);
+      return;
+    }
+    if (!gesture.moved) {
+      if (
+        commit &&
+        gesture.kind === "group" &&
+        gesture.ids.size > 1 &&
+        (view.elements.has(gesture.pressedId) ||
+          view.comments.has(gesture.pressedId) ||
+          view.strokes.has(gesture.pressedId))
+      )
+        ui.setState({ selected: selectObjects([gesture.pressedId]) });
+      return;
+    }
     if (gesture.kind === "group") {
       const restored = new Map<string, Point>();
       for (const id of gesture.ids) {
@@ -956,6 +1176,15 @@ export function CanvasStage({
     },
     [ui],
   );
+  // A reaction on a card may remove its own button. Drop the prior selection
+  // before focus can fall back to the document.
+  const reactOnCard = useCallback(
+    (id: string, emoji: ReactionEmoji) => {
+      ui.setState({ selected: undefined });
+      onReact(id, emoji);
+    },
+    [onReact, ui],
+  );
   const toggleComment = useCallback(
     (id: string) => {
       const next = new Set(ui.getState().collapsedCommentIds);
@@ -975,8 +1204,15 @@ export function CanvasStage({
     if (!canEdit || !commentDraft) return;
     const id = addComment(doc, undo, commentDraft, text, identity, objectLimit);
     if (!id) ui.setState({ toast: `白板已达到 ${objectLimit} 个对象上限` });
-    else
-      ui.setState({ commentDraft: undefined, selected: selectObjects([id]) });
+    else {
+      lastSurface.current = "canvas";
+      ui.setState({
+        tool: "select",
+        arrowStart: undefined,
+        commentDraft: undefined,
+        selected: selectObjects([id]),
+      });
+    }
   }
 
   return (
@@ -989,9 +1225,9 @@ export function CanvasStage({
         onPointerDown={onStagePress}
         onPointerMove={onMove}
         onPointerLeave={() => presence?.setCursor(undefined)}
-        onPointerUp={(event) => finishGesture(event, true)}
-        onPointerCancel={(event) => finishGesture(event, false)}
-        onLostPointerCapture={(event) => finishGesture(event, false)}
+        onPointerUp={(event) => finishGesture(event.pointerId, true)}
+        onPointerCancel={(event) => finishGesture(event.pointerId, false)}
+        onLostPointerCapture={(event) => finishGesture(event.pointerId, false)}
       >
         <div ref={worldRef} className="canvas-world">
           <ZonesLayer
@@ -1049,7 +1285,7 @@ export function CanvasStage({
             elements={elements}
             reactions={reactions}
             clientId={identity.clientId}
-            onReact={onReact}
+            onReact={reactOnCard}
             selectedIds={
               selected?.kind === "objects" ? selected.ids : undefined
             }
@@ -1061,7 +1297,11 @@ export function CanvasStage({
             onRegister={registerNote}
             onPress={onElementPress}
             onEdit={editElement}
-            onExit={finishEdit}
+            onExit={(reason) => {
+              if (reason === "done") lastSurface.current = "canvas";
+              if (reason === "done" && editing?.fresh) onCancelNote();
+              else finishEdit();
+            }}
             onLimit={reportLimit}
           />
           <CommentsLayer
@@ -1114,35 +1354,67 @@ export function CanvasStage({
         </div>
       </div>
       <div className="zoom-controls" role="group" aria-label="视口缩放">
-        <ShortcutsModal />
+        <div className="zoom-buttons">
+          <button
+            type="button"
+            aria-label="缩小"
+            data-tip="缩小"
+            onClick={() =>
+              viewportRef.current?.zoomBy(-VIEWPORT_ZOOM.buttonStep)
+            }
+          >
+            <BoardIcon name="minus" size={14} />
+          </button>
+          <button
+            type="button"
+            aria-label="自适应全览"
+            data-tip="自适应全览"
+            onClick={() =>
+              viewportRef.current?.fit([
+                ...zones,
+                ...elements.flatMap(({ id }) => boxFor(id) ?? []),
+                ...strokes.map(strokeBounds),
+                ...comments.map(commentBox),
+              ])
+            }
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            aria-label="放大"
+            data-tip="放大"
+            onClick={() =>
+              viewportRef.current?.zoomBy(VIEWPORT_ZOOM.buttonStep)
+            }
+          >
+            <BoardIcon name="plus" size={14} />
+          </button>
+        </div>
         <button
+          ref={helpButton}
           type="button"
-          aria-label="缩小"
-          onClick={() => viewportRef.current?.zoomBy(-VIEWPORT_ZOOM.buttonStep)}
+          data-tip="快捷键说明 (?)"
+          aria-label="快捷键"
+          aria-keyshortcuts="?"
+          aria-haspopup="dialog"
+          aria-expanded={helpOpen}
+          aria-controls={helpOpen ? "board-keys" : undefined}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setHelpOpen((open) => !open)}
         >
-          −
+          <BoardIcon name="keyboard" size={18} />
         </button>
-        <button
-          type="button"
-          aria-label="自适应全览"
-          onClick={() =>
-            viewportRef.current?.fit([
-              ...zones,
-              ...elements.flatMap(({ id }) => boxFor(id) ?? []),
-              ...strokes.map(strokeBounds),
-              ...comments.map(commentBox),
-            ])
-          }
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          aria-label="放大"
-          onClick={() => viewportRef.current?.zoomBy(VIEWPORT_ZOOM.buttonStep)}
-        >
-          ＋
-        </button>
+        {helpOpen && (
+          <ShortcutsPanel
+            tool={tool}
+            selectionCount={
+              selected?.kind === "objects" ? selected.ids.size : 0
+            }
+            trigger={helpButton}
+            onClose={closeHelp}
+          />
+        )}
       </div>
     </section>
   );
