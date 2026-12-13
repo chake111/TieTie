@@ -17,7 +17,8 @@ export const test = playwright.extend<object, { stack: ComposeStack }>({
   stack: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads fixture dependencies from this pattern.
     async ({}, use) => {
-      await withCompose(use, { browserSuite: true });
+      // All tabs and tests in the worker share one proxy IP and lookup budget.
+      await withCompose(use, { browserSuite: true, getRoomRatePerMinute: 240 });
     },
     { scope: "worker", timeout: 180_000 },
   ],
@@ -72,15 +73,34 @@ export async function addNote(
   await tool.click();
   const box = await stage(page).boundingBox();
   if (!box) throw new Error("Board canvas missing");
-  await page.mouse.click(box.x + x, box.y + y);
+  // Pan the intended world point clear of the creation palette, then
+  // restore the camera so absolute geometry assertions stay meaningful.
+  const palette = await page.locator(".new-note").boundingBox();
+  const shift =
+    palette &&
+    box.x + x >= palette.x &&
+    box.x + x < palette.x + palette.width &&
+    box.y + y >= palette.y &&
+    box.y + y < palette.y + palette.height
+      ? Math.ceil(palette.width + 32)
+      : 0;
+  async function pan(dx: number) {
+    await page.mouse.move(520, 470);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(520 + dx, 470, { steps: 4 });
+    await page.mouse.up({ button: "middle" });
+  }
+  if (shift) await pan(shift);
+  await page.mouse.click(box.x + x + shift, box.y + y);
   await expect(tool).toHaveAttribute("aria-pressed", "false");
   const selected = notes(page).and(page.locator(".is-selected"));
+  await expect(editor(page)).toBeFocused();
   if (text) {
-    await selected.dblclick({ position: { x: 35, y: 25 } });
     await editor(page).fill(text);
     await editor(page).press("Escape");
-    await expect(noteText(selected)).toHaveText(text);
-  }
+  } else await editor(page).blur();
+  if (shift) await pan(-shift);
+  await expect(noteText(selected)).toHaveText(text);
   return notes(page).nth((await notes(page).count()) - 1);
 }
 

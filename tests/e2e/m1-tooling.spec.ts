@@ -15,7 +15,19 @@ test("the built page and stylesheet load under the server CSP", async ({
     ]),
   );
 
-  await expect(page.getByRole("heading", { name: "贴贴板" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "贴贴板首页" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "今天，想贴点什么？", level: 1 }),
+  ).toBeVisible();
+  for (const selector of [".brand-mark", ".home-drawing"]) {
+    await expect
+      .poll(() =>
+        page
+          .locator(selector)
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+  }
   const stylesheet = page.locator('link[rel="stylesheet"]');
   await expect(stylesheet).toHaveCount(1);
   expect(

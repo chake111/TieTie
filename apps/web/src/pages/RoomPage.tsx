@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type * as Y from "yjs";
 import {
-  CURSOR_QUERY,
   getRoomRoots,
   MAX_OBJECTS_SOFT_CAP,
   normalizeRoom,
@@ -18,13 +17,16 @@ import {
   type ZoneColor,
 } from "@tietie/shared";
 import { CanvasStage } from "../canvas/CanvasStage";
+import { boardCover } from "../store/board-cover";
 import {
   changeArrowAppearance,
   changeElementFontSize,
+  changeNoteFont,
   changeObjectColor,
   deleteSelection,
 } from "../canvas/actions";
 import { BottomToolbar } from "../components/BottomToolbar";
+import { BoardIcon } from "../components/BoardIcon";
 import {
   STROKE_SWATCHES,
   QuickActionBar,
@@ -40,6 +42,7 @@ import {
   identityStore,
   rememberRoom,
   renameIdentity,
+  updateCover,
   updateRecentTitle,
 } from "../store/identity-store";
 import { createRoomUiStore, selectObjects } from "../store/ui-store";
@@ -54,7 +57,7 @@ import {
 import { SyncClient } from "../sync/sync-client";
 import { UndoController } from "../sync/undo-controller";
 import { NotFoundPage } from "./NotFoundPage";
-import { roomStorageNotice } from "./room-links";
+import { roomSocketUrl, roomStorageNotice } from "./room-links";
 
 interface Room {
   doc: Y.Doc;
@@ -62,13 +65,6 @@ interface Room {
   view: NormalizedRoom;
 }
 const MAX_REACTION_BURSTS = 48;
-
-function roomSocketUrl(id: string): string {
-  const url = new URL(`/ws/${id}`, window.location.href);
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.search = CURSOR_QUERY;
-  return url.toString();
-}
 
 export function RoomPage({
   roomId,
@@ -83,7 +79,7 @@ export function RoomPage({
   const [initialTitle, setInitialTitle] = useState(UNTITLED_BOARD);
   const [storageNotice, setStorageNotice] = useState<string>();
   const [objectLimit, setObjectLimit] = useState(MAX_OBJECTS_SOFT_CAP);
-  const [showInviteLink, setShowInviteLink] = useState(false);
+  const [inviteTrigger, setInviteTrigger] = useState<HTMLButtonElement>();
   const [presence, setPresence] = useState<RoomAwareness>();
   const [members, setMembers] = useState<readonly OnlineMember[]>([]);
   const [reactions, setReactions] = useState<ReactionDirectory>(
@@ -101,6 +97,27 @@ export function RoomPage({
     if (loadedTitle !== undefined) updateRecentTitle(roomId, loadedTitle);
   }, [loadedTitle, roomId]);
 
+  const loadedView = status?.hasLoadedSnapshot ? room?.view : undefined;
+  const pendingCover = useRef<NormalizedRoom | undefined>(undefined);
+  const flushCover = useCallback(() => {
+    if (pendingCover.current)
+      updateCover(roomId, boardCover(pendingCover.current));
+    pendingCover.current = undefined;
+  }, [roomId]);
+  useEffect(() => {
+    window.addEventListener("pagehide", flushCover);
+    return () => {
+      window.removeEventListener("pagehide", flushCover);
+      flushCover();
+    };
+  }, [flushCover]);
+  useEffect(() => {
+    if (!loadedView) return;
+    pendingCover.current = loadedView;
+    const timer = window.setTimeout(flushCover, 850);
+    return () => window.clearTimeout(timer);
+  }, [flushCover, loadedView]);
+
   useEffect(() => {
     const abort = new AbortController();
     let release = () => {};
@@ -115,6 +132,10 @@ export function RoomPage({
       release();
       const roots = getRoomRoots(doc);
       const undo = new UndoController(doc);
+      const unsubscribeDraft = ui.subscribe((next, prev) => {
+        if (prev.editing?.fresh && next.editing !== prev.editing)
+          undo.commitNoteDraft();
+      });
       const index = new ReactionsIndex(doc, (snapshot, added) => {
         if (abort.signal.aborted) return;
         setReactions(snapshot);
@@ -138,6 +159,27 @@ export function RoomPage({
         // The initial call has no transaction and must build the view.
         if (abort.signal.aborted || transaction?.changed.size === 0) return;
         const view = normalizeRoom(roots);
+        const draft = ui.getState().editing;
+        if (
+          draft?.root === "elements" &&
+          draft.fresh &&
+          transaction &&
+          !transaction.local
+        ) {
+          const note = roots.elements.get(draft.id);
+          if (
+            !note ||
+            Array.from<unknown>(transaction.changedParentTypes.keys()).includes(
+              note,
+            ) ||
+            index.snapshot.has(draft.id) ||
+            [...view.arrows.values()].some(
+              (edge) => edge.fromId === draft.id || edge.toId === draft.id,
+            )
+          ) {
+            ui.setState({ editing: { root: "elements", id: draft.id } });
+          }
+        }
         const selected = ui.getState().selected;
         if (selected?.kind === "objects") {
           const remaining = [...selected.ids].filter(
@@ -161,6 +203,7 @@ export function RoomPage({
       doc.on("afterTransaction", updateView);
       release = () => {
         doc.off("afterTransaction", updateView);
+        unsubscribeDraft();
         index.destroy();
         undo.destroy();
       };
@@ -235,6 +278,17 @@ export function RoomPage({
           onCursor: (frame) => awareness?.receiveCursor(frame),
           onStatus(next) {
             if (abort.signal.aborted) return;
+            // A peer can edit this note while its author is offline.
+            // End the cancellation window before clearing remote selections.
+            const { editing: draft, status: previous } = ui.getState();
+            if (
+              draft?.root === "elements" &&
+              draft.fresh &&
+              previous?.state === "CONNECTED" &&
+              next.state !== "CONNECTED"
+            ) {
+              ui.setState({ editing: { root: draft.root, id: draft.id } });
+            }
             awareness?.setConnected(next.state === "CONNECTED");
             if (initialMembers && next.hasLoadedSnapshot)
               setMembers(initialMembers);
@@ -354,13 +408,41 @@ export function RoomPage({
     : initialTitle;
 
   const inviteUrl = new URL(`/r/${roomId}`, window.location.origin).href;
-  async function copyInvite(): Promise<void> {
+  async function copyInvite(trigger: HTMLButtonElement): Promise<void> {
     try {
       await navigator.clipboard.writeText(inviteUrl);
-      ui.setState({ toast: "邀请链接已复制" });
+      setInviteTrigger(undefined);
+      ui.setState({ toast: "邀请链接已复制，收到链接的人都能编辑" });
     } catch {
-      setShowInviteLink(true);
+      clearToast();
+      setInviteTrigger(trigger);
     }
+  }
+
+  function closeInvite() {
+    setInviteTrigger(undefined);
+    inviteTrigger?.focus({ preventScroll: true });
+  }
+
+  const canCancelNote =
+    editing?.root === "elements" &&
+    editing.fresh &&
+    element &&
+    editing.id === element.id &&
+    !element.text.trim() &&
+    !members.some((member) => member.selectedIds.includes(element.id)) &&
+    !reactions.has(element.id);
+  function cancelNote() {
+    if (
+      room &&
+      canCancelNote &&
+      element &&
+      ui.getState().editing?.fresh &&
+      deletable
+    ) {
+      room.undo.discardEmptyNote(element.id);
+    }
+    ui.setState({ editing: undefined });
   }
 
   function updateColor(color: ShapeColor): void {
@@ -403,11 +485,18 @@ export function RoomPage({
           undo={room?.undo}
           canEdit={editable}
           editing={editable && editing?.root === "meta"}
-          onEdit={() => ui.setState({ editing: { root: "meta" } })}
+          onEdit={() =>
+            ui.setState({
+              editing: { root: "meta" },
+              tool: "select",
+              selected: undefined,
+              arrowStart: undefined,
+            })
+          }
           onExit={() => ui.setState({ editing: undefined })}
           onLimit={() => ui.setState({ toast: "白板标题最多 100 个字符" })}
-          onInvite={() => {
-            void copyInvite();
+          onInvite={(button) => {
+            void copyInvite(button);
           }}
         />
         {storageNotice && (
@@ -428,6 +517,7 @@ export function RoomPage({
           canDelete={deletable}
           canSelectText={canSelectText}
           selectedArrowId={arrow?.id}
+          onCancelNote={cancelNote}
           onDuplicate={duplicate}
           reactions={reactions}
           bursts={bursts}
@@ -449,36 +539,71 @@ export function RoomPage({
         <BottomToolbar
           ui={ui}
           canEdit={editable}
-          canUndo={room.undo.undoCount > 0}
-          canRedo={room.undo.redoCount > 0}
-          onUndo={() => room.undo.undo()}
-          onRedo={() => room.undo.redo()}
+          empty={
+            room.view.elements.size === 0 &&
+            room.view.zones.size === 0 &&
+            room.view.strokes.size === 0 &&
+            room.view.comments.size === 0
+          }
+          canUndo={editing ? room.undo.canUndoText : room.undo.undoCount > 0}
+          canRedo={editing ? room.undo.canRedoText : room.undo.redoCount > 0}
+          onUndo={() => (editing ? room.undo.undoText() : room.undo.undo())}
+          onRedo={() => (editing ? room.undo.redoText() : room.undo.redo())}
         />
       )}
-      {element && !editing && (
-        <QuickActionBar
-          label={element.type === "sticky" ? "便签操作" : "图形操作"}
-          swatches={
-            element.type === "sticky" ? STICKY_SWATCHES : SHAPE_SWATCHES
-          }
-          color={element.color}
-          font={{ size: element.fontSize, onChange: updateFontSize }}
-          onColor={updateColor}
-          onDelete={removeSelection}
-          onDuplicate={() => duplicate(new Set([element.id]))}
-          canEdit={editable}
-          canDelete={deletable}
-        >
-          <ReactionButtons
-            votes={reactions.get(element.id)}
-            clientId={identity.clientId}
+      {element &&
+        (!editing ||
+          (element.type === "sticky" &&
+            editing.root === "elements" &&
+            editing.id === element.id)) && (
+          <QuickActionBar
+            key={element.id}
+            label={element.type === "sticky" ? "便签操作" : "图形操作"}
+            swatches={
+              element.type === "sticky" ? STICKY_SWATCHES : SHAPE_SWATCHES
+            }
+            color={element.color}
+            font={{
+              size: element.fontSize,
+              onChange: updateFontSize,
+              family:
+                element.type === "sticky"
+                  ? {
+                      value: element.fontFamily ?? "sans",
+                      change: (font) => {
+                        if (room && editable)
+                          changeNoteFont(room.doc, room.undo, element.id, font);
+                      },
+                    }
+                  : undefined,
+            }}
+            onColor={updateColor}
+            onDelete={removeSelection}
+            onDuplicate={() => duplicate(new Set([element.id]))}
             canEdit={editable}
-            onReact={(emoji) => reactTo(element.id, emoji)}
-          />
-        </QuickActionBar>
-      )}
+            canDelete={deletable}
+          >
+            {canCancelNote && deletable && (
+              <button
+                type="button"
+                className="cancel-placement"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={cancelNote}
+              >
+                取消新建 <kbd>Esc</kbd>
+              </button>
+            )}
+            <ReactionButtons
+              votes={reactions.get(element.id)}
+              clientId={identity.clientId}
+              canEdit={editable}
+              onReact={(emoji) => reactTo(element.id, emoji)}
+            />
+          </QuickActionBar>
+        )}
       {zone && !editing && (
         <QuickActionBar
+          key={zone.id}
           label="分区操作"
           swatches={ZONE_SWATCHES}
           color={zone.color}
@@ -490,6 +615,7 @@ export function RoomPage({
       )}
       {arrow && !editing && (
         <QuickActionBar
+          key={arrow.id}
           label="连线操作"
           swatches={STROKE_SWATCHES}
           color={arrow.color}
@@ -522,22 +648,45 @@ export function RoomPage({
           </button>
         </QuickActionBar>
       )}
-      {showInviteLink && (
-        <aside className="invite-link">
+      {inviteTrigger && (
+        <aside
+          className="invite-link"
+          onMouseDown={(event) => {
+            if (!(event.target instanceof HTMLInputElement))
+              event.preventDefault();
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              setInviteTrigger(undefined);
+          }}
+          onKeyDown={(event) => {
+            if (
+              (event.ctrlKey || event.metaKey) &&
+              event.key.toLowerCase() === "d"
+            )
+              event.preventDefault();
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              closeInvite();
+            }
+          }}
+        >
           <label htmlFor="invite-url">邀请链接</label>
           <input
+            autoFocus
             id="invite-url"
+            aria-describedby="invite-permission"
             readOnly
             value={inviteUrl}
             onFocus={(event) => event.currentTarget.select()}
           />
-          <button
-            className="quiet-button"
-            type="button"
-            onClick={() => setShowInviteLink(false)}
-          >
+          <button className="quiet-button" type="button" onClick={closeInvite}>
             关闭
           </button>
+          <small id="invite-permission">
+            <BoardIcon name="lock" size={14} />
+            收到链接的人都能编辑
+          </small>
         </aside>
       )}
       <Toast message={toast} clear={clearToast} />

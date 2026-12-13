@@ -10,13 +10,9 @@ export function BrandMark() {
   );
 }
 
-export function Brand({ returnHome = false }: { returnHome?: boolean }) {
+export function Brand() {
   return (
-    <a
-      href="/"
-      className="brand"
-      aria-label={returnHome ? "返回入口页" : "贴贴板首页"}
-    >
+    <a href="/" className="brand" aria-label="贴贴板首页">
       <BrandMark />
       <span className="wordmark">TieTie</span>
     </a>
