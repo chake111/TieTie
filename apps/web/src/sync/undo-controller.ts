@@ -20,7 +20,11 @@ export interface TextEditSession {
 }
 
 type HistoryEntry =
-  | { readonly kind: "canvas"; readonly manager: Y.UndoManager }
+  | {
+      readonly kind: "canvas";
+      readonly elementId?: string;
+      readonly manager: Y.UndoManager;
+    }
   | {
       readonly kind: "text";
       readonly manager: Y.UndoManager;
@@ -47,6 +51,7 @@ export class UndoController {
   readonly #undo: HistoryEntry[] = [];
   readonly #redo: HistoryEntry[] = [];
   #active: ActiveSession | undefined;
+  #draft?: { id: string; entries: HistoryEntry[] };
   #sequence = 0;
   #destroyed = false;
 
@@ -62,6 +67,19 @@ export class UndoController {
     return this.#active !== undefined;
   }
 
+  get canUndoText() {
+    return this.#active?.manager.canUndo() ?? false;
+  }
+  get canRedoText() {
+    return this.#active?.manager.canRedo() ?? false;
+  }
+  undoText() {
+    this.#active?.manager.undo();
+  }
+  redoText() {
+    this.#active?.manager.redo();
+  }
+
   get undoCount(): number {
     return this.#undo.length;
   }
@@ -70,9 +88,16 @@ export class UndoController {
     return this.#redo.length;
   }
 
-  performCanvasAction(change: () => void): boolean {
+  performCanvasAction(
+    change: () => void,
+    {
+      preserveTextEdit = false,
+      elementId,
+    }: { preserveTextEdit?: boolean; elementId?: string } = {},
+  ): boolean {
     if (this.#destroyed) return false;
-    this.exitTextEdit();
+    // Formatting has its own undo step. Keep the editor's text history active.
+    if (!preserveTextEdit) this.exitTextEdit();
     const origin = Symbol(`canvas-op-${++this.#sequence}`);
     const manager = new Y.UndoManager(this.#scope, {
       captureTimeout: 0,
@@ -84,10 +109,40 @@ export class UndoController {
     } finally {
       manager.removeTrackedOrigin(origin);
       recorded = manager.canUndo();
-      if (recorded) this.#record({ kind: "canvas", manager });
+      if (recorded) this.#record({ kind: "canvas", manager, elementId });
       else manager.destroy();
     }
     return recorded;
+  }
+
+  // Defer only this new note's history until its first editor closes.
+  // Cancelling leaves both prior stacks intact, including redo.
+  beginNoteDraft(id: string) {
+    this.commitNoteDraft();
+    this.#draft = { id, entries: [] };
+  }
+
+  commitNoteDraft() {
+    const draft = this.#draft;
+    if (!draft) return;
+    this.#draft = undefined;
+    for (const entry of draft.entries) this.#record(entry);
+  }
+
+  discardEmptyNote(id: string): void {
+    if (this.#draft?.id !== id) return;
+    const note = this.#roots.elements.get(id);
+    const text = note?.get("text");
+    if (
+      note?.get("type") !== "sticky" ||
+      !(text instanceof Y.Text) ||
+      text.toString().trim()
+    )
+      return;
+    this.exitTextEdit(true);
+    for (const entry of this.#draft.entries) entry.manager.destroy();
+    this.#draft = undefined;
+    this.#roots.elements.delete(id);
   }
 
   enterTextEdit(
@@ -164,6 +219,7 @@ export class UndoController {
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
+    this.commitNoteDraft();
     this.#doc.off("afterTransaction", this.#onAfterTransaction);
     this.exitTextEdit(true);
     for (const entry of [...this.#undo, ...this.#redo]) entry.manager.destroy();
@@ -195,6 +251,19 @@ export class UndoController {
   }
 
   #record(entry: HistoryEntry): void {
+    if (this.#draft) {
+      const id =
+        entry.kind === "canvas"
+          ? entry.elementId
+          : entry.target.root === "elements"
+            ? entry.target.id
+            : undefined;
+      if (id === this.#draft.id) {
+        this.#draft.entries.push(entry);
+        return;
+      }
+      this.commitNoteDraft();
+    }
     for (const discarded of this.#redo) discarded.manager.destroy();
     this.#redo.length = 0;
     this.#undo.push(entry);

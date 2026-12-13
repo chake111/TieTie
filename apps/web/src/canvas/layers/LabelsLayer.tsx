@@ -37,7 +37,7 @@ export function LabelsLayer({
         return (
           <div
             key={`${arrow.fromId}:${arrow.toId}`}
-            className="arrow-label-anchor"
+            className={`arrow-label-anchor tone-arrow-${arrow.color}`}
             ref={(node) => {
               registerLabel(arrow.id, node);
             }}

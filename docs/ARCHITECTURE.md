@@ -125,7 +125,7 @@ TieTie/
 │           ├── styles/
 │           │   └── tokens.css        # 与 DESIGN_TOKENS.md 对齐的静态 CSS 类（兼容严格 CSP）
 │           ├── pages/
-│           │   ├── HomePage.tsx      # / 入口页：建房、加入、最近访问、动态 TTL 提示
+│           │   ├── HomePage.tsx      # / 入口页：建房、加入、最近访问、演示站临时存储提示
 │           │   ├── RoomPage.tsx      # /r/:roomId 协作白板页
 │           │   └── NotFoundPage.tsx  # 房间不存在/已过期页（含移除本地最近列表按钮）
 │           ├── sync/
@@ -182,7 +182,7 @@ interface TieTieYDocRoot {
 | :--- | :--- | :--- | :--- |
 | **`meta`** | `schemaVersion` / `title` | `number` (`1`) / `Y.Text` | 由服务端建房时预初始化；标题支持字符级合并，读时去空白为空则展示「未命名白板」 |
 | **`zones[id]`** | `id`, `color`, `x`, `y`, `w`, `h`, `zIndex`, `title` | `string`, `ZoneColor`, `number×5`, `Y.Text` | 独立属性键修改互不覆盖；`zIndex` 控制分区层内确定性顺序 |
-| **`elements[id]`** | `id`, `type`, `x`, `y`, `w`, `h`, `color`, `fontSize`, `zIndex`, `authorId`, `authorName`, `text` | `string`, `'sticky'\|'rect'\|'circle'`, `number×5`, `string×4`, `Y.Text` | **不存自动长高高度**，`h` 仅表示用户手动设定高度；圆形写入时保证 `w === h` |
+| **`elements[id]`** | `id`, `type`, `x`, `y`, `w`, `h`, `color`, `fontSize`, `zIndex`, `authorId`, `authorName`, `text`, `avatarColor?`, `fontFamily?` | `string`, `'sticky'\|'rect'\|'circle'`, `number×5`, `string×4`, `Y.Text`, `string?`, `string?` | 新建与复制便签时保存作者头像色和字体标识。旧便签缺省字体时使用默认黑体。`h` 仅表示用户手动设定高度。圆形写入时保证 `w === h` |
 | **`arrows[id]`** | `id`, `fromId`, `toId`, `color`, `style`, `label` | `string×5`, `Y.Text` | 仅连接 `elements` 中的有效节点；`fromId === toId` 或端点缺失按悬挂连线隐藏 |
 | **`strokes[id]`** | `id`, `color`, `x`, `y`, `points` | `string×2`, `number×2`, `number[]`（不可变相对坐标数组 `[dx0, dy0, ...]`） | **相对原点 `(x, y)` 存储**：框选/拖动笔迹仅修改 `x`, `y` 两个标量，不重写整条点集数组 |
 | **`comments[id]`** | `id`, `x`, `y`, `authorId`, `authorName`, `avatarColor`, `createdAt`, `text` | `string×4`, `number×3`, `Y.Text` | **不含 `collapsed` 字段**（每成员本地态）；新建未提交有效非空白内容前不写入共享 `Y.Doc` |
@@ -195,7 +195,7 @@ interface TieTieYDocRoot {
 鉴于服务端不逐字段解包重写二进制 CRDT 更新，前端进入渲染层或交互计算的对象数据**必须且只能**通过 `packages/shared/src/normalize.ts` 的纯函数投影产出规范化只读视图对象（`NormalizedZone` / `NormalizedElement` / `NormalizedArrow` / `NormalizedStroke` / `NormalizedComment`）：
 
 1. **枚举与扁平表情键校验**：
-   - `color` / `fontSize` / `style` / `avatarColor` 查 `Set` 白名单，非法或非字符串值回退默认值（见 [DESIGN_TOKENS.md](./DESIGN_TOKENS.md) §2）；
+   - `color` / `fontSize` / `fontFamily` / `style` / `avatarColor` 查 `Set` 白名单，非法或非字符串值回退默认值（见 [DESIGN_TOKENS.md](./DESIGN_TOKENS.md) §2）；
    - `reactions` 条目按 `\u001f` 严格拆分为 3 段 `[elementId, emoji, clientId]`：仅接受段数为 `3`、值等于 `1`、`emoji` 位于白名单（`🔥 ❤️ 👍 💀 😂`）、`elementId` 存在于当前 `elements` 且 `clientId` 非空（≤ 64 字符）的记录，其余静默忽略；
    - `elements[id].type` 非 `sticky | rect | circle` 一律在投影层丢弃不渲染。
 2. **数值与几何保护**：
@@ -221,7 +221,7 @@ interface TieTieYDocRoot {
 | 便签 `el.h = need` 自动长高写回 | **纯本地渲染态（CSS `min-height`）** | 移除写回逻辑，改用 CSS `min-height` + 共享 `ResizeObserver` 维护连线吸附高度缓存 |
 | `state.history / historyIndex`（全量 JSON 快照） | **个人隔离 `UndoController`** | 替换为 §5.1 `canvasUM` + 独立 `sessionUM` 逻辑栈机制 |
 | `state.tool / penColor / selectedIds / spacePressed / viewport` | **本地 UI 内存态（`uiStore`）** | 扩展为 `selectedIds: Set<string>` 支持多选与框选，支持创建后自动复位至 `select` |
-| `localStorage` 访客身份与最近白板 | **本地持久态（`identityStore`）** | 新增 `clientId`、昵称、白名单头像色、最近访问房间列表（隐私模式降级内存态） |
+| `localStorage` 访客身份与最近白板 | **本地持久态（`identityStore`）** | `clientId`、昵称、白名单头像色与最近访问房间列表。按房间分键存放本机用途、进度和最多 48 个缩略色块。封面只取便签色和量化后的相对几何信息，移除访问记录时一并清除。存储不可用时降级为内存态。 |
 | `peerCursors` + 顶部 5 人写死头像 | **Yjs Awareness 实时态** | 改为真实在线会话列表与 10–15 Hz 节流 + 60 fps 插值光标 |
 | `isSplitMode` / `pane-1` / `btn-split-mode` / `virtualUsers`（小满、阿杰）/ `btn-toggle-bots` | **移除（Non-Goal）** | 正式代码中不保留任何分屏与虚拟协作者脚手架 |
 | `cdn.tailwindcss.com` / Google Fonts / `innerHTML` 拼接 `z.title` 与 `c.author` | **移除并修复** | 本地静态构建 Tailwind v4 CSS + 本地字体栈 + 全量纯文本渲染 |
@@ -415,7 +415,7 @@ sequenceDiagram
 
 - **`Ctrl/Cmd+D` 复制**：仅对当前选中的上层对象（便签、图形、画笔、批注，排除分区）生效；若复制后会超出 500 软上限则拦截提示。在单个 `ORIGIN_CANVAS` 事务中：
   1. 为每个选中对象生成新 `id`，坐标 `+24px, +24px`（夹逼至 `[-50000, 50000]`），维护 `oldId -> newId` 映射；
-  2. 便签与批注的 `authorId/authorName` 置为当前操作访客，**不复制 `yReactions`**；
+  2. 便签与批注的 `authorId/authorName/avatarColor` 取自复制者，**不复制 `yReactions`**。
   3. 遍历去重后的可见连线：仅当 `fromId` 与 `toId` **均在本次选中集合内**时，复制连线并将端点重定向为 `idMap.get(fromId)` 与 `idMap.get(toId)`；指向外部未选中节点的连线不复制；
   4. 选中集自动切换至全部新生成副本。
 - **新建空白批注防污染撤销栈**：使用批注工具点击画布时，先在本地 UI 态渲染未提交的草稿气泡并自动聚焦输入框（尚未写入 `Y.Doc`）；当用户输入非空白文本后按确认/失焦时，才在一个 `ORIGIN_CANVAS` 事务中正式写入 `yComments`；若未输入有效非空白文本即按 `Esc` 或失焦，直接销毁本地草稿，无网络流量且不污染撤销栈。

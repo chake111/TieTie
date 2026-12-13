@@ -75,8 +75,18 @@ function writeDom(
   text: string,
   selection?: TextSelection,
 ): void {
-  if (element.textContent !== text || element.childElementCount > 0)
+  // Chromium places the next insertion before a trailing newline unless the
+  // last empty line has a line box. A br leaves textContent offsets intact.
+  if (
+    element.textContent !== text ||
+    element.childElementCount > 0 ||
+    element.childNodes.length > 1 ||
+    text.endsWith("\n")
+  ) {
     element.textContent = text;
+    if (text.endsWith("\n"))
+      element.append(element.ownerDocument.createElement("br"));
+  }
   if (!selection || element.ownerDocument.activeElement !== element) return;
 
   const node = element.firstChild ?? element;
@@ -420,13 +430,23 @@ export function PlainCollaborativeTextEditor({
       if (selection) pendingSelection = anchorSelection(text, selection);
     }
 
-    function renderSharedText(): void {
+    function renderSharedText(
+      event: Y.YTextEvent,
+      transaction: Y.Transaction,
+    ): void {
       if (writing || composition || finished) return;
-      writeDom(
-        element,
-        text.toString(),
-        resolveSelection(text, pendingSelection),
-      );
+      let next = resolveSelection(text, pendingSelection);
+      // A local history step restores its edited range. Remote changes keep
+      // relative anchors so a peer's typing cannot steal the insertion point.
+      if (transaction.local && transaction.origin instanceof Y.UndoManager) {
+        let offset = 0;
+        for (const change of event.delta) {
+          offset += change.retain ?? 0;
+          if (typeof change.insert === "string") offset += change.insert.length;
+          if (change.delete || change.insert) next = caret(offset);
+        }
+      }
+      writeDom(element, text.toString(), next);
       pendingSelection = undefined;
     }
 
@@ -443,7 +463,13 @@ export function PlainCollaborativeTextEditor({
     text.observe(renderSharedText);
     element.setAttribute("contenteditable", "plaintext-only");
     element.focus({ preventScroll: true });
-    writeDom(element, text.toString(), caret(text.length));
+    writeDom(
+      element,
+      text.toString(),
+      root === "meta"
+        ? { ...caret(text.length), start: 0 }
+        : caret(text.length),
+    );
 
     return () => {
       listeners.abort();

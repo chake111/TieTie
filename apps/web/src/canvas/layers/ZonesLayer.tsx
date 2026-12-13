@@ -67,6 +67,7 @@ const Zone = memo(function Zone({
     <section
       ref={register}
       aria-label="背景分区"
+      data-editable={canEdit || undefined}
       className={`canvas-zone ${tone.className}${selected ? " is-selected" : ""}`}
     >
       {["top", "right", "bottom", "left"].map((side) => (
@@ -92,6 +93,8 @@ const Zone = memo(function Zone({
         <button
           type="button"
           aria-label="分区标题"
+          aria-description={canEdit ? "拖动标题或边框，只移动背景" : undefined}
+          data-tip={canEdit ? "双击编辑标题，拖动只移动背景" : undefined}
           className="zone-title"
           onPointerDown={(event) => onPress(id, event)}
           onDoubleClick={() => {
@@ -104,7 +107,7 @@ const Zone = memo(function Zone({
             }
           }}
         >
-          {title}
+          <span>{title}</span>
         </button>
       )}
       {selected &&

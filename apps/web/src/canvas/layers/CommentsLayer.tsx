@@ -1,3 +1,5 @@
+import { NoteAvatar } from "../../components/NoteAvatar";
+import { BoardIcon } from "../../components/BoardIcon";
 import {
   Fragment,
   memo,
@@ -11,7 +13,6 @@ import {
   AVATAR_TONES,
   TEXT_LIMITS,
   truncateCodePoints,
-  type AvatarColor,
   type NormalizedComment,
 } from "@tietie/shared";
 import type { OnlineMember } from "../../sync/awareness";
@@ -30,16 +31,6 @@ export function splitMentions(
 
 function paintPosition(node: HTMLElement, { x, y }: Point): void {
   node.style.transform = `translate(${x}px, ${y}px)`;
-}
-
-function CommentAvatar({ name, color }: { name: string; color: AvatarColor }) {
-  // eslint-disable-next-line security/detect-object-injection -- color is a normalized avatar token.
-  const tone = AVATAR_TONES[color];
-  return (
-    <span aria-hidden="true" className={`comment-avatar ${tone.className}`}>
-      {Array.from(name)[0] ?? "访"}
-    </span>
-  );
 }
 
 interface CommentEvents {
@@ -116,11 +107,15 @@ const Comment = memo(function Comment({
           type="button"
           className="comment-pin"
           aria-label="展开批注"
-          title={authorName || "访客"}
+          data-tip={authorName || "访客"}
           onPointerDown={(event) => onPress(id, event)}
           onClick={() => onToggle(id)}
         >
-          <CommentAvatar name={authorName} color={avatarColor} />
+          <NoteAvatar
+            variant="comment"
+            nickname={authorName}
+            color={avatarColor}
+          />
         </button>
       ) : (
         <>
@@ -130,7 +125,11 @@ const Comment = memo(function Comment({
               if (!editing) onPress(id, event);
             }}
           >
-            <CommentAvatar name={authorName} color={avatarColor} />
+            <NoteAvatar
+              variant="comment"
+              nickname={authorName}
+              color={avatarColor}
+            />
             <span className="comment-author">{authorName || "访客"}</span>
             {!editing && (
               <>
@@ -138,20 +137,22 @@ const Comment = memo(function Comment({
                   className="quiet-button"
                   type="button"
                   aria-label="折叠批注"
+                  data-tip="折叠批注"
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={() => onToggle(id)}
                 >
-                  −
+                  <BoardIcon name="close" size={13} />
                 </button>
                 <button
                   className="quiet-button"
                   type="button"
                   aria-label="删除批注"
+                  data-tip="删除批注"
                   disabled={!canDelete}
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={() => onDelete(id)}
                 >
-                  ×
+                  <BoardIcon name="trash" size={13} />
                 </button>
               </>
             )}

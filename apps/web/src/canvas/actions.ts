@@ -12,7 +12,9 @@ import {
   type ElementType,
   type ArrowStyle,
   type FontSize,
+  type NoteFont,
   type ShapeColor,
+  type StickyColor,
   type StrokeColor,
   type ZoneColor,
 } from "@tietie/shared";
@@ -97,6 +99,10 @@ export function addElement(
   author: Identity,
   limit: number,
   type: ElementType = "sticky",
+  stickyColor: StickyColor = DEFAULT_TOKENS.stickyColor,
+  stickyFont: FontSize = DEFAULT_TOKENS.fontSize,
+  fontFamily: NoteFont = "sans",
+  draft = false,
 ): string | undefined {
   const roots = getRoomRoots(doc);
   const view = normalizeRoom(roots);
@@ -104,33 +110,38 @@ export function addElement(
   // eslint-disable-next-line security/detect-object-injection -- type is a fixed element token.
   const [w, h] = OBJECT_SIZES[type].default;
   const id = newEntityId();
+  if (draft && type === "sticky") undo.beginNoteDraft(id);
   let maxZ = 0;
   for (const element of view.elements.values())
     maxZ = Math.max(maxZ, element.zIndex);
-  undo.performCanvasAction(() => {
-    roots.elements.set(
-      id,
-      new Y.Map<unknown>(
-        Object.entries({
-          id,
-          type,
-          x: clamp(point.x, WORLD_MIN, WORLD_MAX),
-          y: clamp(point.y, WORLD_MIN, WORLD_MAX),
-          w,
-          h,
-          color:
-            type === "sticky"
-              ? DEFAULT_TOKENS.stickyColor
-              : DEFAULT_TOKENS.shapeColor,
-          fontSize: DEFAULT_TOKENS.fontSize,
-          zIndex: maxZ + 1,
-          authorId: author.clientId,
-          authorName: author.nickname,
-          text: new Y.Text(),
-        }),
-      ),
-    );
-  });
+  undo.performCanvasAction(
+    () => {
+      roots.elements.set(
+        id,
+        new Y.Map<unknown>(
+          Object.entries({
+            id,
+            type,
+            x: clamp(point.x, WORLD_MIN, WORLD_MAX),
+            y: clamp(point.y, WORLD_MIN, WORLD_MAX),
+            w,
+            h,
+            color: type === "sticky" ? stickyColor : DEFAULT_TOKENS.shapeColor,
+            ...(type === "sticky" && fontFamily !== "sans"
+              ? { fontFamily }
+              : {}),
+            fontSize: type === "sticky" ? stickyFont : DEFAULT_TOKENS.fontSize,
+            zIndex: maxZ + 1,
+            authorId: author.clientId,
+            authorName: author.nickname,
+            ...(type === "sticky" ? { avatarColor: author.color } : {}),
+            text: new Y.Text(),
+          }),
+        ),
+      );
+    },
+    { elementId: id },
+  );
   return id;
 }
 
@@ -172,16 +183,23 @@ export function addArrow(
   return id;
 }
 
+export function zoneBounds(start: Point, end: Point): Box {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const corner: Corner = `${dy < 0 ? "n" : "s"}${dx < 0 ? "w" : "e"}`;
+  return resizeObject({ ...start, w: 0, h: 0 }, dx, dy, corner, "zone");
+}
+
 export function addZone(
   doc: Y.Doc,
   undo: UndoController,
-  point: Point,
+  point: Point | Box,
   limit: number,
 ): string | undefined {
   const roots = getRoomRoots(doc);
   const view = normalizeRoom(roots);
   if (countRoomObjects(view) >= limit) return undefined;
-  const [w, h] = OBJECT_SIZES.zone.default;
+  const [w, h] = "w" in point ? [point.w, point.h] : OBJECT_SIZES.zone.default;
   let maxZ = 0;
   for (const zone of view.zones.values()) maxZ = Math.max(maxZ, zone.zIndex);
   const id = newEntityId();
@@ -317,7 +335,28 @@ export function changeObjectColor(
   // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
   const object = roots[root].get(id);
   if (object && object.get("color") !== color)
-    undo.performCanvasAction(() => object.set("color", color));
+    undo.performCanvasAction(() => object.set("color", color), {
+      preserveTextEdit: root === "elements",
+      elementId: root === "elements" ? id : undefined,
+    });
+}
+
+export function changeNoteFont(
+  doc: Y.Doc,
+  undo: UndoController,
+  id: string,
+  font: NoteFont,
+) {
+  const element = getRoomRoots(doc).elements.get(id);
+  if (
+    element?.get("type") === "sticky" &&
+    (element.get("fontFamily") ?? "sans") !== font
+  ) {
+    undo.performCanvasAction(() => element.set("fontFamily", font), {
+      preserveTextEdit: true,
+      elementId: id,
+    });
+  }
 }
 
 export function changeElementFontSize(
@@ -328,7 +367,10 @@ export function changeElementFontSize(
 ): void {
   const element = getRoomRoots(doc).elements.get(id);
   if (element && element.get("fontSize") !== size) {
-    undo.performCanvasAction(() => element.set("fontSize", size));
+    undo.performCanvasAction(() => element.set("fontSize", size), {
+      preserveTextEdit: true,
+      elementId: id,
+    });
   }
 }
 
