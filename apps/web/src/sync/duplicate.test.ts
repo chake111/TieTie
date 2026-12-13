@@ -69,11 +69,14 @@ it("blocks a three-object copy with two slots and otherwise copies the internal 
     const [newLeft, newRight] = copies!;
     const snapshot = view();
     expect(countRoomObjects(snapshot)).toBe(500);
+    expect(snapshot.elements.get(left)?.avatarColor).toBe(author.color);
+    expect(snapshot.elements.get(outside)?.avatarColor).toBeUndefined();
     expect(snapshot.elements.get(newLeft!)).toMatchObject({
       x: 50_000,
       y: 124,
       authorId: copier.clientId,
       authorName: copier.nickname,
+      avatarColor: copier.color,
     });
     expect(snapshot.arrows.size).toBe(3);
     expect(

@@ -8,12 +8,14 @@ import {
 import {
   AVATAR_TONES,
   CARD_TONES,
+  DEFAULT_TOKENS,
   FONT_SIZES,
   TEXT_LIMITS,
   type ElementType,
   type NormalizedElement,
   type ReactionEmoji,
 } from "@tietie/shared";
+import { NoteAvatar } from "../../components/NoteAvatar";
 import { ReactionButtons } from "../../components/ReactionButtons";
 import type { OnlineMember } from "../../sync/awareness";
 import type { UndoController } from "../../sync/undo-controller";
@@ -39,7 +41,7 @@ interface ElementEvents {
   onRegister(id: string, node: HTMLElement | null): void;
   onPress(id: string, event: PointerEvent<HTMLElement>, corner?: Corner): void;
   onEdit(id: string): void;
-  onExit(): void;
+  onExit(reason: "done" | "blur" | "target-removed"): void;
   onLimit(type: ElementType): void;
   onReact(id: string, emoji: ReactionEmoji): void;
 }
@@ -66,8 +68,10 @@ const CanvasElement = memo(function CanvasElement({
   h,
   color,
   fontSize,
+  fontFamily,
   text,
   authorName,
+  avatarColor = DEFAULT_TOKENS.avatarColor,
   selected,
   showHandles,
   linking,
@@ -104,26 +108,27 @@ const CanvasElement = memo(function CanvasElement({
     const body = shapeText.current;
     const indicator = overflow.current;
     if (body && indicator) return queueOverflow(body, indicator);
-  }, [editing, fontSize, h, queueOverflow, text, type, w]);
+  }, [editing, fontFamily, fontSize, h, queueOverflow, text, type, w]);
 
   // eslint-disable-next-line security/detect-object-injection -- color and fontSize were normalized against the token lists.
   const tone = CARD_TONES[color];
   // eslint-disable-next-line security/detect-object-injection -- fontSize is a normalized token.
   const font = FONT_SIZES[fontSize];
+  const typeface = sticky ? "typeface-" + (fontFamily ?? "sans") : "";
   const body = editing ? (
     <PlainCollaborativeTextEditor
       controller={undo}
       target={{ root: "elements", id }}
       ariaLabel={sticky ? "编辑便签" : "编辑图形正文"}
       maxCodePoints={sticky ? TEXT_LIMITS.sticky.soft : TEXT_LIMITS.shape.soft}
-      className={`${sticky ? "note-text note-editor" : "shape-text shape-editor"} ${font.className}`}
+      className={`${sticky ? "note-text note-editor" : "shape-text shape-editor"} ${font.className} ${typeface}`}
       onExit={onExit}
       onLimit={() => onLimit(type)}
     />
   ) : (
     <div
       ref={sticky ? undefined : shapeText}
-      className={`${sticky ? "note-text" : "shape-text"} ${font.className}`}
+      className={`${sticky ? "note-text" : "shape-text"} ${font.className} ${typeface}`}
     >
       {text}
     </div>
@@ -170,7 +175,14 @@ const CanvasElement = memo(function CanvasElement({
         </div>
       )}
       {sticky && authorName && (
-        <span className="note-author">{authorName}</span>
+        <span className="note-author">
+          <NoteAvatar
+            variant="signature"
+            nickname={authorName}
+            color={avatarColor}
+          />
+          <span>{authorName}</span>
+        </span>
       )}
       {!editing && (
         <ReactionButtons
@@ -210,6 +222,8 @@ interface ElementsLayerProps extends ElementEvents {
   reactions: ReactionDirectory;
   clientId: string;
 }
+
+function inactiveExit() {}
 
 export function ElementsLayer({
   elements,
@@ -254,6 +268,7 @@ export function ElementsLayer({
           key={element.id}
           {...element}
           {...events}
+          onExit={editingId === element.id ? events.onExit : inactiveExit}
           queueOverflow={queueOverflow}
           remoteSelection={remoteSelections.get(element.id)}
           votes={reactions.get(element.id)}

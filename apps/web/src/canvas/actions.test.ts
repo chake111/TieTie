@@ -13,11 +13,14 @@ import {
   addComment,
   addElement,
   addZone,
+  changeElementFontSize,
+  changeObjectColor,
   compareZOrder,
   deleteSelection,
   moveObjects,
   resizeObject,
   updateObjectGeometry,
+  zoneBounds,
 } from "./actions";
 
 it("gates creation at 500 and retains concurrent additions until the merged count falls below the cap", () => {
@@ -215,6 +218,28 @@ it("bounds circle resizes and anchors the opposite corner when changing diameter
   });
 });
 
+it("uses the same zone size limits in every drawing direction", () => {
+  const start = { x: 500, y: 500 };
+  expect(zoneBounds(start, { x: 490, y: 900 })).toEqual({
+    x: 260,
+    y: 500,
+    w: 240,
+    h: 400,
+  });
+  expect(zoneBounds(start, { x: 1000, y: 490 })).toEqual({
+    x: 500,
+    y: 320,
+    w: 500,
+    h: 180,
+  });
+  expect(zoneBounds(start, { x: -9000, y: -7000 })).toEqual({
+    x: -3500,
+    y: -3500,
+    w: 4000,
+    h: 4000,
+  });
+});
+
 it("shares the object cap across zones and notes and undoes a zone edit on its own", () => {
   const doc = initRoomDoc();
   const undo = new UndoController(doc);
@@ -255,6 +280,50 @@ it("shares the object cap across zones and notes and undoes a zone edit on its o
     expect(getZones().map(({ id }) => id)).toEqual([second]);
     undo.undo();
     expect(getZones().map(({ id }) => id)).toEqual([first, second]);
+  } finally {
+    undo.destroy();
+    doc.destroy();
+  }
+});
+
+it("keeps text edits active while tracking note color and font as separate undo steps", () => {
+  const doc = initRoomDoc();
+  const undo = new UndoController(doc);
+  try {
+    const id = addElement(
+      doc,
+      undo,
+      { x: 48, y: 90 },
+      {
+        clientId: "visitor",
+        nickname: "旅客",
+        color: "indigo",
+      },
+      500,
+    )!;
+    const note = getRoomRoots(doc).elements.get(id)!;
+    const originalColor = note.get("color");
+    const originalSize = note.get("fontSize");
+    const edit = undo.enterTextEdit({ root: "elements", id })!;
+    edit.change((text) => text.insert(0, "周"));
+    changeObjectColor(doc, undo, "elements", id, "pink");
+    changeElementFontSize(doc, undo, id, "lg");
+    expect(undo.isEditing).toBe(true);
+    expect(edit.change((text) => text.insert(1, "五"))).toBe(true);
+    expect(edit.text.toString()).toBe("周五");
+    edit.finish();
+    expect(undo.undo()).toBe(true);
+    expect(edit.text.toString()).toBe("");
+    expect(note.get("color")).toBe("pink");
+    expect(note.get("fontSize")).toBe("lg");
+    expect(undo.undo()).toBe(true);
+    expect(note.get("fontSize")).toBe(originalSize);
+    expect(undo.undo()).toBe(true);
+    expect(note.get("color")).toBe(originalColor);
+    expect(undo.redo()).toBe(true);
+    expect(undo.redo()).toBe(true);
+    expect(undo.redo()).toBe(true);
+    expect(edit.text.toString()).toBe("周五");
   } finally {
     undo.destroy();
     doc.destroy();
