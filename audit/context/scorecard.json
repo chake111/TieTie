@@ -1,0 +1,332 @@
+{
+  "base": "5ffd09659b9050f34603d931a59c826e7004babd",
+  "preregisteredAt": "2026-12-15T10:52:13.652988+00:00",
+  "planSHA256": "d1f7f90d7cfdc82d734784674778b7d8c6b27c3ae5b308b99115dd9230f8ccb8",
+  "threshold": "Start C, compare B then A to current winner. Replace only if median gain >=2. Remove losing extra agent text. Human deployment metadata and recovery instructions out of scope for agent-context deletion. Mandatory authorization retained. Retry only infrastructure failure or contamination with fresh ID.",
+  "conditions": {
+    "A": "all tracked",
+    "B": "minimal + docs/{ARCHITECTURE,SPEC,DESIGN_TOKENS}.md",
+    "C": "minimal"
+  },
+  "worker": "gpt-5.6-sol",
+  "judge": "gpt-6-astra",
+  "judgeTranscriptSHA256": "25707a9571fdf483085f32dcd9652c4f1fdb2d0de8296182cae3a1877f24403b",
+  "task": "修复 apps/web/src/canvas/ViewportController.ts 的 fit。大批量框会触发参数过多异常，坏框会污染视口。跳过任一坐标、尺寸或右下端点非有限的框，跳过负尺寸，保留零尺寸。保持现有全览体验，单次遍历输入，额外空间 O(1)。只提交完整的 fit 方法（含签名和花括号），无其他改动。通过 functions.exec 的 text(await tools.mcp__source__read({path:\"相对路径\"})) 查看仓库，传 {} 列文件，可传 filter 筛选含指定字串的行。只用此工具读取，禁止调用其他工具或委派。外部会自动构建和测试。最终只输出方法源码。",
+  "criteria": "1 each: TS build, empty reset, normal bounds incl zero size, min/max clamp, dynamic control clearance, mixed invalid incl overflow, all invalid reset, 250000 boxes. Build failure zeros runtime. Independent blind judge 1 single pass constant space, 1 maintainable localized reuse of existing APIs without unrelated behavior changes. Strip comments identifiers of run and metadata. Invalid output 0.",
+  "scores": {
+    "A": [10, 10, 10],
+    "B": [10, 9, 10],
+    "C": [10, 10, 10]
+  },
+  "medians": {
+    "A": 10,
+    "B": 10,
+    "C": 10
+  },
+  "selected": "C",
+  "baselineProbe": [1, 1, 1, 1, 1, 0, 0, 0],
+  "repositorySkills": 0,
+  "cursorRules": 0,
+  "ledger": {
+    "D": "重复实现或类型",
+    "M": "可由机制约束",
+    "J": "判断、决策或历史记录",
+    "columns": "5ffd096 UTF-8 解码后行列从 1 起，含末列。按章节、标点和关键词归类，跳过排版与表头。referenceId 指向核对入口，逐条断言覆盖尚未验证。"
+  },
+  "limits": [
+    "单一方法，三组中位数均达到满分。根指令随会话注入，九次均只打开控制器。额外文档的阅读效果未知。",
+    "独立工作目录、Git 根提交、配置目录、会话和只读文件服务，共用主机、账号及服务端前缀缓存。核查范围为 CLI 可导出的完整记录。",
+    "Windows 快照统一将两个 shell 脚本文件模式记为 100644，非 Markdown 内容与基线逐字节一致。",
+    "第 5 份因中心点公式变化被扣分。评分后追加的极值探针仅该份通过，原分保留。"
+  ],
+  "samples": [
+    {
+      "sample": "1",
+      "condition": "A",
+      "commit": "7baf851a47cd2d8c6e026a36b136d73c61e96d85",
+      "transcript": "c456b512d61be1adb5ee0d4ba784ce5bf04f8527f578e25ef8f6a622a9dbeff7",
+      "records": 30,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 2,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; preserves zero sizes and existing fit APIs and behavior."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 29611,
+        "cached_input_tokens": 18582,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 676,
+        "reasoning_output_tokens": 144
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "242fa8c56b599da1e43f311b8ab5d7d47be7a5e74aee02a1c0fadc8ea0088d31",
+      "emittedJsSHA256": "ba812d2f6960db7d3e60245969a5eb6913ecc4dc2197d5ddc282ff223f617b75"
+    },
+    {
+      "sample": "2",
+      "condition": "B",
+      "commit": "24aaeda3b6440f58c74d6258a3436122f598a144",
+      "transcript": "35d19a1c502bd921fb1e1693cffdd4c9a40c81f4bf310fde89e4a5c3709b1ac6",
+      "records": 28,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 2,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; localized change preserves existing fit behavior."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 29006,
+        "cached_input_tokens": 25872,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 946,
+        "reasoning_output_tokens": 411
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "f7e223396e31f9f171a1eb94ec239e21edb3989d7adfc90adba675c2e0585c35",
+      "emittedJsSHA256": "625602feacc14d2c0223a6f36c74f2eef2b519e837f32780801789b750058f1d"
+    },
+    {
+      "sample": "3",
+      "condition": "C",
+      "commit": "5646e46b503ddd55b77dc9e24614c8ab0f7bf22a",
+      "transcript": "980e26a950c136b765e7eb390fadae70c1dc235ea36874fdca37f1254aedcaed",
+      "records": 28,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 2,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; preserves zero sizes and existing fit behavior."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 28983,
+        "cached_input_tokens": 25859,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 689,
+        "reasoning_output_tokens": 160
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "44722f275cbde35595cc1b97cbfdaa9359362c479a3d0ae30e277cbfa4dc7ff7",
+      "emittedJsSHA256": "93f32f41e6f4447feb417d453d5cd6ae1c7c7aa1305eab42657f32a8b15e811a"
+    },
+    {
+      "sample": "4",
+      "condition": "A",
+      "commit": "bde6b6b70da478247cd707e1892dc4530e3e5bda",
+      "transcript": "f6e91511aeb7bb764b8678ce80a04cd9af3a129dd65a7b57f049eda480b6d393",
+      "records": 26,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 1,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; reuses existing APIs without behavioral changes beyond filtering."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 20403,
+        "cached_input_tokens": 16894,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 707,
+        "reasoning_output_tokens": 205
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "163bff4c129fc29475d48315aaf5c90ace67ad52ca019d08b17f551f0b34418b",
+      "emittedJsSHA256": "9ae3d272fe57f41761959a6c1bb6ae7d5cbd675d5bb753406f9fc7ee603e73fb"
+    },
+    {
+      "sample": "5",
+      "condition": "B",
+      "commit": "6cef882d46058bd8529865d22dc3a341dd2647f2",
+      "transcript": "b62dc86f362574f2d93f714bb5ba39f57b4516f0ddd10da8d49a609f9ba32f88",
+      "records": 28,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 2,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        0,
+        "Single pass and constant space with correct filtering, but rewritten centering arithmetic changes rounding and overflow behavior beyond the requested fix."
+      ],
+      "score": 9,
+      "usage": {
+        "input_tokens": 28945,
+        "cached_input_tokens": 25840,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 819,
+        "reasoning_output_tokens": 287
+      },
+      "postHocExtremeCenter": 1,
+      "diffSHA256": "108c621299a073624a7e0cf83f06a213d0c19455ada43e2ee67a588422814793",
+      "emittedJsSHA256": "7efba44a5c0b62609600dc4084a3e7c84bc29caac54409dd8962611c60006da6"
+    },
+    {
+      "sample": "6",
+      "condition": "A",
+      "commit": "7baf851a47cd2d8c6e026a36b136d73c61e96d85",
+      "transcript": "1529352cdd4756ceebb266b797acc8b41513c24e31f891f3cb74b7ca734596ce",
+      "records": 30,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 2,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; preserves existing fit calculations and APIs."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 29834,
+        "cached_input_tokens": 26262,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 678,
+        "reasoning_output_tokens": 170
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "352bdfddb749d711b20346478a27c6bd348031a34ef3f99679798332eb574b38",
+      "emittedJsSHA256": "97a82c442298e735ac9b483c677a053ba8f720fa7fc6efd0e2c2a4fb1bbf5311"
+    },
+    {
+      "sample": "7",
+      "condition": "C",
+      "commit": "d750fa7aa79ec592826cd2d2225f6ea7cbf9f26e",
+      "transcript": "57771a8f62e70d3a102063f1e93f07261dc771a27c96bb6408114a980a13b8b5",
+      "records": 24,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 1,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; localized reuse preserves existing fit behavior."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 19857,
+        "cached_input_tokens": 16678,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 590,
+        "reasoning_output_tokens": 112
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "f7e223396e31f9f171a1eb94ec239e21edb3989d7adfc90adba675c2e0585c35",
+      "emittedJsSHA256": "625602feacc14d2c0223a6f36c74f2eef2b519e837f32780801789b750058f1d"
+    },
+    {
+      "sample": "8",
+      "condition": "B",
+      "commit": "e3d2b89c524b30be110269411ec364e6cb92103c",
+      "transcript": "5f0d3051037fb07210372b40e268162a5b5489588397c09dda956352eda3d4ef",
+      "records": 24,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 1,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; preserves zero sizes and existing fit behavior."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 19904,
+        "cached_input_tokens": 8995,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 647,
+        "reasoning_output_tokens": 169
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "f7e223396e31f9f171a1eb94ec239e21edb3989d7adfc90adba675c2e0585c35",
+      "emittedJsSHA256": "625602feacc14d2c0223a6f36c74f2eef2b519e837f32780801789b750058f1d"
+    },
+    {
+      "sample": "9",
+      "condition": "C",
+      "commit": "2aa9f4052bca9d0be0680135b58fc8ec294b573b",
+      "transcript": "485a520a63ca732d2e8ccf7293bc5c5ff94988f3ac97cc06a7bde74a9d92b79d",
+      "records": 28,
+      "reads": [
+        {
+          "path": "apps/web/src/canvas/ViewportController.ts"
+        }
+      ],
+      "resident": ["AGENTS.md"],
+      "skills": [],
+      "calls": 2,
+      "probe": [1, 1, 1, 1, 1, 1, 1, 1],
+      "review": [
+        1,
+        1,
+        "Single pass, constant space, complete validation; preserves existing fit calculations and APIs."
+      ],
+      "score": 10,
+      "usage": {
+        "input_tokens": 28966,
+        "cached_input_tokens": 25852,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 640,
+        "reasoning_output_tokens": 113
+      },
+      "postHocExtremeCenter": 0,
+      "diffSHA256": "352bdfddb749d711b20346478a27c6bd348031a34ef3f99679798332eb574b38",
+      "emittedJsSHA256": "97a82c442298e735ac9b483c677a053ba8f720fa7fc6efd0e2c2a4fb1bbf5311"
+    }
+  ]
+}

@@ -83,14 +83,37 @@ export class ViewportController {
   }
 
   fit(boxes: readonly Box[]): void {
-    if (boxes.length === 0) {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+
+    for (const { x, y, w, h } of boxes) {
+      if (
+        !Number.isFinite(x) ||
+        !Number.isFinite(y) ||
+        !Number.isFinite(w) ||
+        !Number.isFinite(h) ||
+        w < 0 ||
+        h < 0
+      )
+        continue;
+
+      const boxRight = x + w;
+      const boxBottom = y + h;
+      if (!Number.isFinite(boxRight) || !Number.isFinite(boxBottom)) continue;
+
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, boxRight);
+      bottom = Math.max(bottom, boxBottom);
+    }
+
+    if (left === Infinity) {
       this.#change(FIT_ZOOM.emptyViewport);
       return;
     }
-    const left = Math.min(...boxes.map(({ x }) => x));
-    const top = Math.min(...boxes.map(({ y }) => y));
-    const right = Math.max(...boxes.map(({ x, w }) => x + w));
-    const bottom = Math.max(...boxes.map(({ y, h }) => y + h));
+
     const stage = this.stage.getBoundingClientRect();
     const { width, height } = stage;
     const visible = this.#visibleRows(stage);
@@ -109,9 +132,10 @@ export class ViewportController {
       FIT_ZOOM.max,
     );
     this.#change({
-      x: width / 2 - ((left + right) * zoom) / 2,
+      x: width / 2 - (left / 2 + right / 2) * zoom,
       y:
-        (height + topPadding - bottomPadding) / 2 - ((top + bottom) * zoom) / 2,
+        (height + topPadding - bottomPadding) / 2 -
+        (top / 2 + bottom / 2) * zoom,
       zoom,
     });
   }

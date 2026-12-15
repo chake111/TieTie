@@ -3,6 +3,13 @@ import reactHooks from "eslint-plugin-react-hooks";
 import security from "eslint-plugin-security";
 import tseslint from "typescript-eslint";
 
+const logCall = [
+  "CallExpression[callee.property.name=/^(trace|debug|info|warn|error|fatal)$/]",
+  ":matches([callee.object.name='logger'], [callee.object.property.name=/^(log|logger)$/])",
+].join("");
+const privateKey =
+  "/^(url|rawUrl|referer|referrer|body|roomId|req|request|headers)$/i";
+
 export default [
   {
     ignores: [
@@ -26,6 +33,21 @@ export default [
         setTimeout: "readonly",
         AbortSignal: "readonly",
       },
+    },
+  },
+  {
+    files: ["apps/server/src/**/*.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-console": "error",
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: `${logCall} > ObjectExpression > Property:matches([key.name=${privateKey}], [key.value=${privateKey}])`,
+          message:
+            "Omit request data and use a salted roomHash for correlation.",
+        },
+      ],
     },
   },
   {

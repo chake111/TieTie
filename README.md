@@ -2,7 +2,7 @@
 
 TieTie 是一款免登录多人协作白板。创建房间后，通过邀请链接和协作者在同一块画布上编辑便签、图形、箭头和分区，也可以画笔迹、写批注和发表情。白板支持在线光标、个人撤销、中文输入法组字和同标签页的离线重连。
 
-产品验收条件见 [规格](docs/SPEC.md)，实测结果见 [验收记录](docs/VERIFY_CHECKLIST.md)，环境变量和安全约定见 [架构文档](docs/ARCHITECTURE.md)。魔搭演示入口和实测唤醒耗时将在候选验收后公布。演示白板使用临时存储，请另存重要内容。[发布与运维手册](docs/RELEASE_RUNBOOK.md)
+房间链接持有者可以编辑白板。部署与恢复见[运维手册](docs/RELEASE_RUNBOOK.md)。
 
 ## 本地验证
 
@@ -13,8 +13,6 @@ corepack enable
 pnpm install --frozen-lockfile
 pnpm check
 ```
-
-`pnpm check:code` 运行格式、类型、Lint、安全规则、单测、构建、Gitleaks 和依赖审计。`pnpm smoke` 在独立 Compose 项目中构建镜像，通过 Caddy 检查探针、前端资源、备份、停机和 502 日志，完成后清理本次冒烟的资源。
 
 ## 运行
 
