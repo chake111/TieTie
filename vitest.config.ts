@@ -22,6 +22,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "web",
+          css: { include: [/tokens\.css/] },
           include: ["apps/web/src/**/*.test.{ts,tsx}"],
           environment: "jsdom",
         },
