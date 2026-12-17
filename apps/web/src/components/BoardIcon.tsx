@@ -1,3 +1,4 @@
+import { ownValue } from "@tietie/shared";
 const icons = {
   previous: <path d="m15 6-6 6 6 6" />,
   next: <path d="m9 6 6 6-6 6" />,
@@ -171,8 +172,7 @@ export function BoardIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {/* eslint-disable-next-line security/detect-object-injection -- Only fixed icon names are accepted. */}
-      {icons[name]}
+      {ownValue(icons, name)}
     </svg>
   );
 }

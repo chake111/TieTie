@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { BoardLibrary } from "../components/BoardLibrary";
 import { BoardIcon } from "../components/BoardIcon";
@@ -23,8 +23,6 @@ export function HomePage({ navigate }: { navigate(path: string): void }) {
 
   const query = input.trim().toLocaleLowerCase();
   const parsedId = roomIdFromInput(input, window.location.origin);
-  // A local title can also match the ID alphabet. Don't send that name to
-  // the server when the visitor meant to reopen a board by title.
   const matches = useMemo(
     () =>
       query && !query.includes("://")
@@ -62,7 +60,7 @@ export function HomePage({ navigate }: { navigate(path: string): void }) {
     );
   }
 
-  useEffect(() => {
+  const loadConfig = useCallback(() => {
     const request = new AbortController();
     void (async () => {
       try {
@@ -74,7 +72,7 @@ export function HomePage({ navigate }: { navigate(path: string): void }) {
           setRetention(retentionNotice(config));
         }
       } catch {
-        // Joining and creating remain available when configuration is unavailable.
+        return;
       }
     })();
     return () => request.abort();
@@ -82,6 +80,7 @@ export function HomePage({ navigate }: { navigate(path: string): void }) {
 
   return (
     <div
+      ref={loadConfig}
       className={
         recent.length ? "landing sky-home" : "landing sky-home first-visit"
       }

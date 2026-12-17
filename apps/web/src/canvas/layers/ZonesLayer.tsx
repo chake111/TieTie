@@ -5,7 +5,12 @@ import {
   useRef,
   type PointerEvent,
 } from "react";
-import { TEXT_LIMITS, ZONE_TONES, type NormalizedZone } from "@tietie/shared";
+import {
+  ownValue,
+  TEXT_LIMITS,
+  ZONE_TONES,
+  type NormalizedZone,
+} from "@tietie/shared";
 import type { UndoController } from "../../sync/undo-controller";
 import { PlainCollaborativeTextEditor } from "../PlainCollaborativeTextEditor";
 import { corners, type Box, type Corner } from "../actions";
@@ -61,8 +66,7 @@ const Zone = memo(function Zone({
     if (element.current) paintZone(element.current, { x, y, w, h });
   }, [x, y, w, h]);
 
-  // eslint-disable-next-line security/detect-object-injection -- color is a normalized zone token.
-  const tone = ZONE_TONES[color];
+  const tone = ownValue(ZONE_TONES, color);
   return (
     <section
       ref={register}

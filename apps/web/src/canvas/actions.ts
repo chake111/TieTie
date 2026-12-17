@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import {
+  ownValue,
   countRoomObjects,
   DEFAULT_TOKENS,
   getRoomRoots,
@@ -65,8 +66,7 @@ export function resizeObject(
 ): Box {
   const left = corner.endsWith("w");
   const top = corner.startsWith("n");
-  // eslint-disable-next-line security/detect-object-injection -- shape is a fixed geometry token.
-  const limits = OBJECT_SIZES[shape];
+  const limits = ownValue(OBJECT_SIZES, shape);
   const {
     min: [minW, minH],
     max: [maxW, maxH],
@@ -107,8 +107,7 @@ export function addElement(
   const roots = getRoomRoots(doc);
   const view = normalizeRoom(roots);
   if (countRoomObjects(view) >= limit) return undefined;
-  // eslint-disable-next-line security/detect-object-injection -- type is a fixed element token.
-  const [w, h] = OBJECT_SIZES[type].default;
+  const [w, h] = ownValue(OBJECT_SIZES, type).default;
   const id = newEntityId();
   if (draft && type === "sticky") undo.beginNoteDraft(id);
   let maxZ = 0;
@@ -292,15 +291,12 @@ export function updateObjectGeometry(
   current: Box,
 ): void {
   const roots = getRoomRoots(doc);
-  // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
-  const object = roots[root].get(id);
+  const object = ownValue(roots, root).get(id);
   if (!object) return;
   undo.performCanvasAction(() => {
     for (const field of ["x", "y", "w", "h"] as const) {
-      // eslint-disable-next-line security/detect-object-injection -- field is one of the four geometry keys.
-      const value = current[field];
-      // eslint-disable-next-line security/detect-object-injection -- the same key indexes the original box.
-      if (value !== original[field] && value !== object.get(field))
+      const value = ownValue(current, field);
+      if (value !== ownValue(original, field) && value !== object.get(field))
         object.set(field, value);
     }
   });
@@ -332,8 +328,7 @@ export function changeObjectColor(
   color: ShapeColor | ZoneColor,
 ): void {
   const roots = getRoomRoots(doc);
-  // eslint-disable-next-line security/detect-object-injection -- root is a fixed collection key.
-  const object = roots[root].get(id);
+  const object = ownValue(roots, root).get(id);
   if (object && object.get("color") !== color)
     undo.performCanvasAction(() => object.set("color", color), {
       preserveTextEdit: root === "elements",

@@ -80,7 +80,7 @@ function write(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // The current tab retains its state when storage is unavailable.
+    return;
   }
 }
 
@@ -89,7 +89,7 @@ function readIdentity(): Identity {
   try {
     saved = parseStored(localStorage.getItem(IDENTITY_KEY));
   } catch {
-    // A browser with storage disabled still gets a tab-local identity.
+    saved = undefined;
   }
   if (
     saved &&
@@ -248,7 +248,6 @@ export function forgetRoom(roomId: string): void {
   const recentRooms = identityStore
     .getState()
     .recentRooms.filter((room) => room.roomId !== roomId);
-  // A failed write switches the tab to memory, but removeItem may still work.
   try {
     const storage = window.localStorage;
     storage.removeItem(TITLE_PREFIX + roomId);
@@ -282,8 +281,6 @@ function updateLocalDetails(
         return;
       if ("cover" in change) {
         const key = COVER_PREFIX + roomId;
-        // Covers are replaceable. A full cache should not disable updates
-        // or prevent users from forgetting boards in this browser.
         try {
           if (change.cover.length)
             storage.setItem(key, JSON.stringify(change.cover));
@@ -323,7 +320,6 @@ export function updateRecentTitle(roomId: string, title: string): void {
   );
   identityStore.setState({
     recentRooms: syncRecents(next, (storage) => {
-      // A remote title update cannot re-create a visit removed in another tab.
       const visit = storage.getItem(VISIT_PREFIX + roomId);
       if (visit === null ? legacyVisits(storage).has(roomId) : visit !== "null")
         storage.setItem(TITLE_PREFIX + roomId, normalized);

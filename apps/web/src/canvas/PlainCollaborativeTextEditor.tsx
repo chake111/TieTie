@@ -75,8 +75,6 @@ function writeDom(
   text: string,
   selection?: TextSelection,
 ): void {
-  // Chromium places the next insertion before a trailing newline unless the
-  // last empty line has a line box. A br leaves textContent offsets intact.
   if (
     element.textContent !== text ||
     element.childElementCount > 0 ||
@@ -165,7 +163,6 @@ function changedRange(
       };
     }
   }
-  // Some browsers omit the affected range for a native deletion.
   const cursor = Math.max(
     0,
     caretAfter - Math.max(0, current.length - previous.length),
@@ -306,7 +303,6 @@ export function PlainCollaborativeTextEditor({
 
     function scheduleSettlement(): void {
       clearTimer();
-      // Final input can arrive after compositionend before this fallback runs.
       timer = window.setTimeout(() => {
         timer = undefined;
         settleComposition();
@@ -436,8 +432,6 @@ export function PlainCollaborativeTextEditor({
     ): void {
       if (writing || composition || finished) return;
       let next = resolveSelection(text, pendingSelection);
-      // A local history step restores its edited range. Remote changes keep
-      // relative anchors so a peer's typing cannot steal the insertion point.
       if (transaction.local && transaction.origin instanceof Y.UndoManager) {
         let offset = 0;
         for (const change of event.delta) {

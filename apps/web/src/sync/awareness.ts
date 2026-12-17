@@ -102,7 +102,6 @@ export class RoomAwareness {
         [...this.#peers.keys()],
         "disconnect",
       );
-      // The server can replay an unchanged clock from a peer that stayed online.
       for (const id of this.#awareness.meta.keys()) {
         if (id !== this.#doc.clientID) this.#awareness.meta.delete(id);
       }
@@ -138,7 +137,7 @@ export class RoomAwareness {
       if (decoding.readVarUint(decoder) === this.#doc.clientID) return;
       applyAwarenessUpdate(this.#awareness, payload, "remote");
     } catch {
-      // Transient presence can resume with the next valid state.
+      return;
     }
   }
 
@@ -146,7 +145,6 @@ export class RoomAwareness {
     const peer = this.#peers.get(frame.clientId);
     const meta = this.#awareness.meta.get(frame.clientId);
     const state = this.#awareness.getStates().get(frame.clientId);
-    // A late joiner's replay may already be newer than the sender's base clock.
     if (
       !this.#connected ||
       !peer ||
@@ -156,8 +154,6 @@ export class RoomAwareness {
       meta.clock >= frame.clock
     )
       return;
-    // Mirror the remote Yjs clock and timeout without serializing up to 500 IDs.
-    // Keep the stored position current for the next full-state comparison.
     meta.clock = frame.clock;
     meta.lastUpdated = Date.now();
     state.cursor = frame.cursor;
@@ -235,7 +231,6 @@ export class RoomAwareness {
       })
     )
       return;
-    // A failed socket write can synchronously disconnect this instance.
     if (!this.#connected) return;
     this.#base = { clock, sentAt: now };
     this.send(encodeAwarenessUpdate(this.#awareness, [clientId]));

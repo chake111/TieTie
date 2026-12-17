@@ -110,7 +110,6 @@ export function ShortcutsPanel({
     if (focused === button) returnToButton.current = button;
     if (!editor) popup.focus({ preventScroll: true });
 
-    // Use a free gap next to the editor or selection. Keep the viewport fixed.
     function position() {
       if (!popup || !button) return;
       const anchor = button.getBoundingClientRect().right;
@@ -158,7 +157,6 @@ export function ShortcutsPanel({
         event.target === editor &&
         !["Control", "Meta", "Alt", "Shift"].includes(event.key)
       ) {
-        // The editor retains its caret. Let the original keystroke reach it.
         onClose();
       }
     }

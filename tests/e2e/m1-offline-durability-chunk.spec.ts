@@ -203,7 +203,6 @@ test("reassembles offline writes and a fresh snapshot exceeding 64 KiB", async (
     await network.disconnect();
     const banner = a.getByRole("alert");
     await expect(banner).toBeVisible();
-    // Edge placement pans the canvas. Fit all rows below the offline notice.
     await a.getByRole("button", { name: "自适应全览" }).click();
     const noticeBottom = await banner.evaluate(
       (el) => el.getBoundingClientRect().bottom,
@@ -219,7 +218,6 @@ test("reassembles offline writes and a fresh snapshot exceeding 64 KiB", async (
       await editor(a).fill(body);
       await editor(a).press("Escape");
       await expect(noteText(note)).toHaveText(body);
-      // Dismiss the long note's side toolbar before editing its neighbour.
       await a.keyboard.press("Escape");
     }
     const sentBefore = wire.sent.length;
@@ -240,7 +238,6 @@ test("reassembles offline writes and a fresh snapshot exceeding 64 KiB", async (
     const chunks = large(wire.sent.slice(sentBefore), true);
     await waitForAck(wire, lastWrite(chunks), acksBefore);
     await withGuest(browser, baseURL, async (fresh) => {
-      // Observe the native handshake through Caddy, without routing this socket.
       await fresh.addInitScript(() => {
         window.WebSocket = new Proxy(window.WebSocket, {
           construct(Native, args) {

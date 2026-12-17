@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { BoardIcon } from "./BoardIcon";
+import { usePanelDismiss } from "./usePanelDismiss";
 import { REACTION_EMOJIS, type ReactionEmoji } from "@tietie/shared";
 import type { ElementReactions } from "../sync/reactions-index";
 
@@ -11,30 +12,14 @@ function ReactionPicker({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    function dismiss(event: Event) {
-      if (event.target instanceof Node && !root.current?.contains(event.target))
-        setOpen(false);
+  const root = usePanelDismiss(open, (escape) => {
+    setOpen(false);
+    if (escape) {
+      escape.stopPropagation();
+      trigger.current?.focus();
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", dismiss, true);
-    document.addEventListener("focusin", dismiss, true);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss, true);
-      document.removeEventListener("focusin", dismiss, true);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [open]);
+  });
   return (
     <div ref={root}>
       <button

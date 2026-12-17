@@ -3,8 +3,6 @@ import * as Y from "yjs";
 import { roomSocketUrl } from "../pages/room-links";
 import { SyncClient } from "./sync-client";
 
-// Use the same shared text and write acknowledgement as the editor. Never
-// publish presence or mark a visit just because the user renamed a board.
 export function renameBoard(
   id: string,
   expected: string,

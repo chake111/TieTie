@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
@@ -136,8 +135,6 @@ const keys = new Map<string, Tool>(
   toolShortcuts.map(([id, , key]) => [key.toLowerCase(), id]),
 );
 
-// When a focused control unmounts, the browser retargets keys to body.
-// Keep the previous surface until a new pointer or focus action takes over.
 function shortcutSurface(node: Element) {
   if (node.closest(".property-panel, .comment-heading button,.history-action"))
     return "properties";
@@ -191,14 +188,11 @@ export function CanvasStage({
   const helpButton = useRef<HTMLButtonElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const worldRef = useRef<HTMLDivElement>(null);
-  const cursorsRef = useRef<HTMLDivElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const penPreview = useRef<SVGPathElement>(null);
   const viewportRef = useRef<ViewportController | null>(null);
   const redrawArrows = useRef<RedrawArrows | null>(null);
   const gestureRef = useRef<Gesture | undefined>(undefined);
-  // Pointer handlers read the last committed view so a peer's text edit
-  // doesn't replace the onPress prop on every card.
   const gestureView = useRef(view);
   useLayoutEffect(() => {
     gestureView.current = view;
@@ -297,9 +291,7 @@ export function CanvasStage({
     };
   }, [ui]);
 
-  // Undo may shrink an auto-growing note after the editor has already closed.
-  // Follow only a visible local selection, never a peer's history.
-  useEffect(() => {
+  useLayoutEffect(() => {
     let frame = 0;
     function beforeHistory(tx: Y.Transaction) {
       if (!tx.local || !(tx.origin instanceof Y.UndoManager)) return;
@@ -334,7 +326,6 @@ export function CanvasStage({
     };
   }, [doc, ui]);
 
-  // Follow local input, not remote updates or scroll gestures.
   useLayoutEffect(() => {
     if (editing?.root !== "elements") return;
     const editor = nodes.current.get(editing.id)?.querySelector(".note-editor");
@@ -392,11 +383,14 @@ export function CanvasStage({
     if (target) viewportRef.current?.reveal(target);
   }, [commentDraft]);
 
-  useEffect(() => {
-    if (!presence || !cursorsRef.current) return;
-    const overlay = new CursorOverlay(cursorsRef.current, presence, ui);
-    return () => overlay.destroy();
-  }, [presence, ui]);
+  const attachCursors = useCallback(
+    (pane: HTMLDivElement | null) => {
+      if (!presence || !pane) return;
+      const overlay = new CursorOverlay(pane, presence, ui);
+      return () => overlay.destroy();
+    },
+    [presence, ui],
+  );
 
   useLayoutEffect(() => {
     const active = gestureRef.current;
@@ -491,111 +485,110 @@ export function CanvasStage({
     });
   });
 
-  useEffect(() => {
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const target = event.target;
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      undo.isEditing
+    )
+      return;
+    const node = target instanceof Element ? target : null;
+    const key = event.key.toLowerCase();
+    const modifier = event.ctrlKey || event.metaKey;
+
+    if (node?.closest("dialog, form, input, textarea, [contenteditable]"))
+      return;
+    if (!modifier && key === " " && target instanceof HTMLButtonElement) {
+      spacePressed.current = true;
+      return;
+    }
+    const popup = node?.closest(
+      ".extra-members, .reaction-picker, .invite-link, [aria-expanded=true]",
+    );
+    if (
+      !popup &&
+      !modifier &&
+      (key === "?" || key === "？" || (event.shiftKey && key === "/"))
+    ) {
+      event.preventDefault();
+      if (!event.repeat && !gestureRef.current) setHelpOpen((open) => !open);
+      return;
+    }
+    if (popup || node?.closest(".shortcuts-panel")) {
+      if (modifier && key === "d") event.preventDefault();
+      return;
+    }
+    if (key === "escape") {
+      if (!event.repeat) cancelAction();
+      return;
+    }
+    const surface =
+      node && node !== document.body
+        ? shortcutSurface(node)
+        : lastSurface.current;
+    const onCanvas = surface === "canvas";
+    const { tool, selected } = ui.getState();
+    const objectSelection =
+      onCanvas && tool === "select" ? selected : undefined;
+    if (modifier) {
+      if (event.shiftKey && key !== "z") return;
+      if (key === "d") {
+        event.preventDefault();
+        if (canEdit && objectSelection?.kind === "objects")
+          onDuplicate(objectSelection.ids);
+        return;
+      }
+      if (key === "a" && onCanvas && !canSelectText) {
+        event.preventDefault();
+        ui.setState({
+          tool: "select",
+          selected: selectObjects(selectableIds),
+          arrowStart: undefined,
+        });
+      }
+      if (
+        canEdit &&
+        (onCanvas || surface === "properties") &&
+        (key === "z" || key === "y")
+      ) {
+        event.preventDefault();
+        if (key === "y" || event.shiftKey) undo.redo();
+        else undo.undo();
+      }
+      return;
+    }
+    if (key === " ") {
+      event.preventDefault();
+      spacePressed.current = true;
+      return;
+    }
+    if (key === "delete" || key === "backspace") {
+      if (!canDelete || !objectSelection) return;
+      event.preventDefault();
+      deleteSelection(doc, undo, objectSelection);
+      ui.setState({ selected: undefined, arrowStart: undefined });
+      return;
+    }
+    const next = keys.get(key);
+    if (next && (canEdit || next === "select" || next === "hand")) {
+      event.preventDefault();
+      chooseTool(ui, next);
+    }
+  });
+
+  useLayoutEffect(() => {
     function rememberSurface(event: Event) {
       const node = event.target;
       if (!(node instanceof Element) || node === document.body) return;
-      // Shortcut help is transient. Closing it should resume the previous action.
       if (node.closest(".shortcuts-panel, .zoom-controls > button")) return;
       lastSurface.current = node.closest(".bottom-toolbar [aria-keyshortcuts]")
         ? "canvas"
         : shortcutSurface(node);
     }
-
-    function onKeyDown(event: KeyboardEvent): void {
-      const target = event.target;
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.altKey ||
-        undo.isEditing
-      )
-        return;
-      const node = target instanceof Element ? target : null;
-      const key = event.key.toLowerCase();
-      const modifier = event.ctrlKey || event.metaKey;
-
-      // Text inputs keep their own selection, history and native editing keys.
-      if (node?.closest("dialog, form, input, textarea, [contenteditable]"))
-        return;
-      // Keep Space's native button activation until a pointer starts a pan.
-      if (!modifier && key === " " && target instanceof HTMLButtonElement) {
-        spacePressed.current = true;
-        return;
-      }
-      const popup = node?.closest(
-        ".extra-members, .reaction-picker, .invite-link, [aria-expanded=true]",
-      );
-      if (
-        !popup &&
-        !modifier &&
-        (key === "?" || key === "？" || (event.shiftKey && key === "/"))
-      ) {
-        event.preventDefault();
-        if (!event.repeat && !gestureRef.current) setHelpOpen((open) => !open);
-        return;
-      }
-      // A popup's trigger may retain focus while its contents are visible.
-      if (popup || node?.closest(".shortcuts-panel")) {
-        if (modifier && key === "d") event.preventDefault();
-        return;
-      }
-      if (key === "escape") {
-        if (!event.repeat) cancelAction();
-        return;
-      }
-      const surface =
-        node && node !== document.body
-          ? shortcutSurface(node)
-          : lastSurface.current;
-      const onCanvas = surface === "canvas";
-      const { tool, selected } = ui.getState();
-      const objectSelection =
-        onCanvas && tool === "select" ? selected : undefined;
-      if (modifier) {
-        if (event.shiftKey && key !== "z") return;
-        if (key === "d") {
-          event.preventDefault();
-          if (canEdit && objectSelection?.kind === "objects")
-            onDuplicate(objectSelection.ids);
-          return;
-        }
-        if (key === "a" && onCanvas && !canSelectText) {
-          event.preventDefault();
-          ui.setState({
-            tool: "select",
-            selected: selectObjects(selectableIds),
-            arrowStart: undefined,
-          });
-        }
-        if (
-          canEdit &&
-          (onCanvas || surface === "properties") &&
-          (key === "z" || key === "y")
-        ) {
-          event.preventDefault();
-          if (key === "y" || event.shiftKey) undo.redo();
-          else undo.undo();
-        }
-        return;
-      }
-      if (key === " ") {
-        event.preventDefault();
-        spacePressed.current = true;
-        return;
-      }
-      if (key === "delete" || key === "backspace") {
-        if (!canDelete || !objectSelection) return;
-        event.preventDefault();
-        deleteSelection(doc, undo, objectSelection);
-        ui.setState({ selected: undefined, arrowStart: undefined });
-        return;
-      }
-      const next = keys.get(key);
-      if (next && (canEdit || next === "select" || next === "hand")) {
-        event.preventDefault();
-        chooseTool(ui, next);
-      }
+    function onKeyDown(event: KeyboardEvent) {
+      handleShortcut(event);
     }
 
     function releaseSpace(event: KeyboardEvent): void {
@@ -616,16 +609,7 @@ export function CanvasStage({
       window.removeEventListener("keyup", releaseSpace);
       window.removeEventListener("blur", clearSpace);
     };
-  }, [
-    canDelete,
-    canEdit,
-    canSelectText,
-    doc,
-    onDuplicate,
-    selectableIds,
-    ui,
-    undo,
-  ]);
+  }, []);
 
   function onStagePress(event: PointerEvent<HTMLDivElement>): void {
     const viewport = viewportRef.current;
@@ -695,7 +679,6 @@ export function CanvasStage({
     ) {
       const point = viewport.screenToWorld(pointAt(event));
       const tool = state.tool;
-      // Keep the pending mouse down from blurring the newly mounted editor.
       if (tool === "note") event.preventDefault();
       const id = addElement(
         doc,
@@ -1109,7 +1092,6 @@ export function CanvasStage({
       gesture.id,
     );
     if (!object) return;
-    // Clear the pointer preview even when the committed fields already match.
     paintGesture(gesture, object);
     if (commit && canEdit) {
       updateObjectGeometry(
@@ -1182,8 +1164,6 @@ export function CanvasStage({
     },
     [ui],
   );
-  // A reaction on a card may remove its own button. Drop the prior selection
-  // before focus can fall back to the document.
   const reactOnCard = useCallback(
     (id: string, emoji: ReactionEmoji) => {
       ui.setState({ selected: undefined });
@@ -1333,7 +1313,7 @@ export function CanvasStage({
             onDraftCancel={() => ui.setState({ commentDraft: undefined })}
           />
           <div className="world-layer-pane layer-awareness" aria-hidden="true">
-            <div ref={cursorsRef} className="world-layer-pane" />
+            <div ref={attachCursors} className="world-layer-pane" />
             {bursts.map((burst) => {
               const element = view.elements.get(burst.elementId);
               if (!element) return null;

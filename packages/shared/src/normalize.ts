@@ -1,3 +1,4 @@
+import { ownValue } from "./own-value.js";
 import * as Y from "yjs";
 import {
   decodeReactionKey,
@@ -143,8 +144,7 @@ function dimensions(
   fields: Y.Map<unknown>,
   kind: "zone" | ElementType,
 ): Dimensions {
-  // eslint-disable-next-line security/detect-object-injection -- kind is a closed union.
-  const size = OBJECT_SIZES[kind];
+  const size = ownValue(OBJECT_SIZES, kind);
   const {
     default: [defaultW, defaultH],
     min: [minW, minH],

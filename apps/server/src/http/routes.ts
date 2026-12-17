@@ -61,7 +61,6 @@ export function registerRoutes(
     });
     return reply.code(201).send({ roomId: id, title, createdAt });
   });
-  // Validate the full ID in describeRoom, including IDs over the router's param limit.
   app.get<{ Params: { "*": string } }>(
     "/api/rooms/*",
     async (request, reply) => {
@@ -91,7 +90,6 @@ export function registerWebRoutes(app: FastifyInstance, webRoot: string): void {
   app.register(async (assets) => {
     assets.addHook("onRequest", async (request) => {
       const accept = request.headers["accept-encoding"];
-      // @fastify/static 11 maps "*" to gzip, even when gzip has an explicit q=0.
       if (accept?.includes("*") && /(?:^|,)\s*gzip\s*(?:;|,|$)/i.test(accept)) {
         const explicitBr = /(?:^|,)\s*br\s*(?:;|,|$)/i.test(accept);
         request.headers["accept-encoding"] = accept.replaceAll(
@@ -104,7 +102,6 @@ export function registerWebRoutes(app: FastifyInstance, webRoot: string): void {
       root: join(webRoot, "assets"),
       prefix: "/assets/",
       decorateReply: false,
-      // Register only original files. Compressed variants share their public URL.
       wildcard: false,
       globIgnore: ["**/*.gz", "**/*.br", "**/*.deflate"],
       preCompressed: true,
@@ -124,8 +121,6 @@ export function registerWebRoutes(app: FastifyInstance, webRoot: string): void {
       isRoomId(roomId) &&
       request.url.split("?", 1)[0] === `/r/${roomId}`
     ) {
-      // Match RoomPage's default fetch credentials. Only preload relative
-      // same-origin URLs on a direct visit. Keep the HTML response private.
       const preload = "; rel=preload; as=fetch; crossorigin=anonymous";
       reply.header(
         "Link",

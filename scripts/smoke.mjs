@@ -37,8 +37,6 @@ function compose(args, capture = false, overrides = {}) {
 }
 const app = ["exec", "-T", "-w", "/app/apps/server", "app", "node"];
 try {
-  // This file belongs to the isolated smoke project.
-  // eslint-disable-next-line security/detect-non-literal-fs-filename
   writeFileSync(appEnv, "DATA_DIR=/data/boards\n");
   const production = ["-f", "deploy/docker-compose.prod.yml"];
   const site = {
@@ -154,7 +152,6 @@ try {
       assert.match(variant.headers.get("vary"), /accept-encoding/i);
       const length = Number(variant.headers.get("content-length"));
       assert.ok(length > 0 && length < bytes.length);
-      // fetch decodes the negotiated representation before exposing the body.
       assert.ok(Buffer.from(await variant.arrayBuffer()).equals(bytes));
     }
   }
@@ -185,7 +182,6 @@ try {
      db.close();`,
   ]);
   compose(["up", "-d", "--no-deps", "--force-recreate", "--wait", "app"]);
-  // A backup from the recreated container must still contain the original record.
   compose([
     ...app,
     "-e",

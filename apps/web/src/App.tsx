@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MouseEvent } from "react";
+import { useCallback, useLayoutEffect, useState, type MouseEvent } from "react";
 import { Tooltip } from "./components/Tooltip";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -22,7 +22,7 @@ export function App() {
     },
     [path],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onPopState(): void {
       const next = window.location.pathname;
       if (next === path) return;

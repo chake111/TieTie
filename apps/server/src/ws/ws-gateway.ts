@@ -6,6 +6,7 @@ import * as encoding from "lib0/encoding";
 import WebSocket, { WebSocketServer } from "ws";
 import * as sync from "y-protocols/sync";
 import {
+  ownValue,
   ChunkReassembler,
   CURSOR_QUERY,
   decodeFrame,
@@ -192,7 +193,6 @@ export class WsGateway {
     ipKey: string,
     cursorFrames: boolean,
   ): void {
-    // ws already closes the transport for invalid framing, including 1009.
     socket.on("error", () => {});
     try {
       const result = this.rooms.connect(roomId, socket, ipKey);
@@ -364,8 +364,7 @@ export class WsGateway {
         if (!this.publishSiteStorage() || !this.rooms.siteStorageFull)
           this.#sendBinary(session, this.#storageFrame(session, true));
       }
-      // eslint-disable-next-line security/detect-object-injection -- the room manager returns a closed set of error codes.
-      this.#closeSession(session, WsCloseCode[code], code);
+      this.#closeSession(session, ownValue(WsCloseCode, code), code);
       return;
     }
 
@@ -433,7 +432,6 @@ export class WsGateway {
 
   #onCursor(session: Session, cursor: CursorFrame, bytes: Uint8Array): boolean {
     const prior = session.presence;
-    // A dropped full update must never attach a cursor to a stale selection.
     if (
       !prior?.base ||
       prior.clientId !== cursor.clientId ||
@@ -465,8 +463,6 @@ export class WsGateway {
 
   #sendSync(session: Session, payload: Uint8Array, compress = false): void {
     const frames = this.#syncFrames(payload);
-    // ws queues uncompressed bytes while deflate runs. Use the plain path
-    // when a single snapshot could trip backpressure on an idle socket.
     const canCompress =
       compress &&
       frames.reduce(
@@ -477,7 +473,6 @@ export class WsGateway {
   }
 
   #sendFrames(session: Session, frames: Uint8Array[], compress = false): void {
-    // Queue all slices of one message synchronously before the next message.
     for (const frame of frames) {
       if (!this.#sendBinary(session, frame, compress)) break;
     }
@@ -501,8 +496,6 @@ export class WsGateway {
       });
       return false;
     }
-    // Opt in only for the first snapshot. ws sends plain frames when the
-    // connection did not negotiate permessage-deflate.
     session.socket.send(bytes, { compress });
     return true;
   }

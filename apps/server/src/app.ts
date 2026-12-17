@@ -63,7 +63,6 @@ export function createApp(
   });
   app.addHook("onClose", async () => {
     try {
-      // A held lock should not keep shutdown waiting on successive rooms.
       if (db.open) db.pragma("busy_timeout = 0");
       rooms.close();
       if (db.open) store.checkpoint();

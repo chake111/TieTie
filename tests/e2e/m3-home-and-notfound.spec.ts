@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { test as composeOnlyTest } from "@playwright/test";
 import {
+  addNote,
   createBoard,
   expect,
   lastWrite,
@@ -13,6 +14,22 @@ import {
   withGuest,
 } from "./helpers/board";
 import { withCompose } from "./helpers/compose";
+
+test("flushes the latest cover on exit before its debounce expires", async ({
+  page,
+}) => {
+  const wire = watchFrames(page);
+  await createBoard(page);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await addNote(page, 480, 320, "封面");
+  await expect.poll(() => lastWrite(wire.sent)).toBeGreaterThan(0);
+  await waitForAck(wire, lastWrite(wire.sent));
+  await page.getByRole("link", { name: "返回入口页" }).click();
+  await expect(page.locator(".mini-board rect")).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".mini-board rect")).toHaveCount(1);
+});
 
 test("shares the canonical room link and reloads the creator tab", async ({
   page,

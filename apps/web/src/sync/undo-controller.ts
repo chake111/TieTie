@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { getRoomRoots, type RoomRoots } from "@tietie/shared";
+import { ownValue, getRoomRoots, type RoomRoots } from "@tietie/shared";
 
 const HISTORY_LIMIT = 100;
 const TEXT_CAPTURE_MS = 500;
@@ -96,7 +96,6 @@ export class UndoController {
     }: { preserveTextEdit?: boolean; elementId?: string } = {},
   ): boolean {
     if (this.#destroyed) return false;
-    // Formatting has its own undo step. Keep the editor's text history active.
     if (!preserveTextEdit) this.exitTextEdit();
     const origin = Symbol(`canvas-op-${++this.#sequence}`);
     const manager = new Y.UndoManager(this.#scope, {
@@ -115,8 +114,6 @@ export class UndoController {
     return recorded;
   }
 
-  // Defer only this new note's history until its first editor closes.
-  // Cancelling leaves both prior stacks intact, including redo.
   beginNoteDraft(id: string) {
     this.commitNoteDraft();
     this.#draft = { id, entries: [] };
@@ -240,8 +237,7 @@ export class UndoController {
       return title instanceof Y.Text ? title : undefined;
     }
     const { root, id } = target;
-    // eslint-disable-next-line security/detect-object-injection -- root is a closed union of room containers.
-    const container = this.#roots[root];
+    const container = ownValue(this.#roots, root);
     const node = container.get(id);
     if (!(node instanceof Y.Map)) return undefined;
     const field =

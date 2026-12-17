@@ -559,7 +559,6 @@ it.each([128, 4_192_000])(
       await pull(late, after);
       expect(Y.encodeStateAsUpdate(after)).toEqual(previous);
 
-      // An already-integrated write must still ACK when a client reconnects.
       write(late, previous, 1);
       await vi.waitFor(() => expect(late.frames).toContainEqual(ack(1)));
 
@@ -707,7 +706,6 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
       (frame) => syncType(frame) === sync.messageYjsSyncStep2,
     );
     if (!snapshot) throw new Error("Expected late snapshot");
-    // Compare the same requested content on the wire before applying it.
     const afterFirst = late.receivedBytes();
     expect(afterFirst - beforeFirst).toBeGreaterThan(0);
     expect(afterFirst - beforeFirst).toBeLessThan(snapshot.payload.length / 4);
@@ -733,7 +731,6 @@ it("reassembles a large client update, broadcasts it and serves the large snapsh
       getRoomRoots(lateDoc).elements.get("note")?.get("text")?.toString(),
     ).toBe(body);
 
-    // The same room can serve compressed and plain peers concurrently.
     const plain = connect(id, { origin: ORIGIN, perMessageDeflate: false });
     await ready(plain);
     expect(plain.socket.extensions).toBe("");
@@ -945,13 +942,13 @@ it("negotiates cursor frames per socket and replays the latest full selection to
   const compact = encodeFrame(delta);
   expect(compact.byteLength).toBeLessThan(20);
   expect(moved.byteLength).toBeGreaterThan(10_000);
-  sender.socket.send(compact); // no base
+  sender.socket.send(compact);
   sender.socket.send(full);
   await vi.waitFor(() =>
     expect(modern.frames).toContainEqual(decodeFrame(full)),
   );
-  modern.socket.send(compact); // another connection's identity
-  sender.socket.send(encodeFrame({ ...delta, baseClock: 2 })); // missed selection update
+  modern.socket.send(compact);
+  sender.socket.send(encodeFrame({ ...delta, baseClock: 2 }));
   sender.socket.send(encodeFrame({ ...delta, clientId: 124 }));
   sender.socket.send(compact);
   sender.socket.send(compact);
@@ -1349,7 +1346,6 @@ it("enforces the global IP limit across rooms and restores a slot on close", asy
       const peer = connect(id, options);
       await ready(peer);
       opened.push(peer);
-      // The default handshake bucket replenishes one token every two seconds.
       advance(2_000);
     }
   }
@@ -1435,7 +1431,6 @@ it("shares the awareness allowance with cursors and requires negotiation", async
     awarenessState(111, 1, { nickname: "A", color: "orange", selection: "" }),
   );
   for (let seq = 2; seq <= 41; seq++) sender.socket.send(move(seq));
-  // A sync reply establishes that the gateway processed the entire burst.
   const doc = new Y.Doc();
   try {
     sendStep1(sender, doc);

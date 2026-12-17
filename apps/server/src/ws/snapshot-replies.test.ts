@@ -32,7 +32,6 @@ it("shares only full replies for the current document version", () => {
     a.getText("body").insert(3, " new");
     expect(replies.encode(a, empty)).toEqual(step2(a, empty));
     expect(replies.encode(a, seen)).toEqual(step2(a, seen));
-    // A deletion leaves the state vector unchanged.
     const previous = Y.encodeStateVector(a);
     a.getText("body").delete(0, 4);
     expect(Y.encodeStateVector(a)).toEqual(previous);

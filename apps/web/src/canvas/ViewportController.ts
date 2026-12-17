@@ -41,8 +41,6 @@ export class ViewportController {
     const box = node.getBoundingClientRect();
     if (!box.height) return;
     const gap = controlGap;
-    // A note may be several screens tall. If it cannot fit, keep the
-    // user's position on that axis instead of jumping to the first line.
     const left =
       box.width > stage.width - gap * 2
         ? box.left
@@ -56,8 +54,6 @@ export class ViewportController {
       this.pan(this.#value.x + left - box.left, this.#value.y + y - box.top);
   }
 
-  // Fit considers the entire viewport. A single editor only needs clearance
-  // from controls that overlap its horizontal span.
   #visibleRows(stage: DOMRect, left = stage.left, right = stage.right) {
     const gap = controlGap;
     let top = stage.top + gap;

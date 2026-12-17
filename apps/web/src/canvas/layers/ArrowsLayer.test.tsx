@@ -58,7 +58,6 @@ it("measures all endpoints before writing and skips unchanged SVG paths", () => 
     positions.set("a", 50);
     redraw.current!();
     const changed = writes.takeRecords();
-    // Visible stroke, hit target and arrowhead must move together.
     expect(changed).toHaveLength(3);
     const paths = changed.map(({ target }) =>
       (target as SVGPathElement).getAttribute("d"),

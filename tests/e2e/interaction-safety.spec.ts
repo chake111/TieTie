@@ -63,7 +63,6 @@ test("reactions keep the previous note safe with and without a surviving button"
     await button(peer, "贴表情回应").click();
     await button(peer, "回应 🔥").click();
     const pill = b.getByRole("button", { name: "回应 🔥" });
-    // Another visitor can remove the control that currently owns keyboard focus.
     await a.click();
     await pill.focus();
     await expect(pill).toBeFocused();

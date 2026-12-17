@@ -35,7 +35,6 @@
       color: #0F172A;
     }
 
-    /* 现代毛玻璃悬浮胶囊 */
     .glass-pill {
       background: var(--glass-bg);
       backdrop-filter: blur(12px);
@@ -44,7 +43,6 @@
       box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
     }
 
-    /* 无限画布微点阵 */
     .canvas-pane {
       position: relative;
       overflow: hidden;
@@ -64,7 +62,6 @@
       will-change: transform;
     }
 
-    /* 分区背景卡片 */
     .zone-card {
       position: absolute;
       border-radius: 24px;
@@ -91,7 +88,6 @@
       letter-spacing: -0.01em;
     }
 
-    /* 便签与图形基础样式 */
     .board-el {
       position: absolute;
       transition: box-shadow 0.15s ease, outline-color 0.15s ease;
@@ -117,7 +113,6 @@
       border: 2px solid rgba(15, 23, 42, 0.1);
     }
 
-    /* 选中态 */
     .board-el.selected {
       outline: 2.5px solid var(--accent);
       outline-offset: 2px;
@@ -125,7 +120,6 @@
       z-index: 20;
     }
 
-    /* 双屏对侧实时选中态 */
     .board-el.peer-selected-pink {
       outline: 2.5px solid #EC4899;
       outline-offset: 3px;
@@ -135,7 +129,6 @@
       outline-offset: 3px;
     }
 
-    /* 虚拟协作者悬停高亮 */
     .board-el.collab-highlight-pink {
       outline: 2.5px solid #EC4899;
       outline-offset: 3px;
@@ -145,7 +138,6 @@
       outline-offset: 3px;
     }
 
-    /* 选中角点装饰 */
     .selection-handle {
       position: absolute;
       width: 9px;
@@ -160,7 +152,6 @@
       display: block;
     }
 
-    /* 文本编辑态 */
     .el-content {
       width: 100%;
       height: 100%;
@@ -175,7 +166,6 @@
       cursor: text;
     }
 
-    /* 批注气泡卡片 */
     .comment-bubble {
       position: absolute;
       z-index: 30;
@@ -208,7 +198,6 @@
       font-weight: 700;
     }
 
-    /* 连线中点文字标签 */
     .connector-label {
       position: absolute;
       transform: translate(-50%, -50%);
@@ -224,7 +213,6 @@
       z-index: 25;
     }
 
-    /* 虚拟与镜像光标 */
     .remote-cursor {
       position: absolute;
       top: 0;
@@ -234,7 +222,6 @@
       will-change: transform;
     }
 
-    /* 飘浮表情动画 */
     @keyframes floatUpFade {
       0% { transform: translateY(0) scale(0.7); opacity: 0; }
       20% { transform: translateY(-10px) scale(1.15); opacity: 1; }
@@ -248,7 +235,6 @@
       animation: floatUpFade 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
 
-    /* 工具栏按钮 */
     .tool-btn {
       position: relative;
       display: flex;
@@ -299,24 +285,20 @@
       to { opacity: 1; transform: translateX(-50%) scale(1) translateY(0); }
     }
 
-    /* 便签 / 图形文字：字号与版式用静态类，保证“自动长高”首次测量就准确 */
     .el-content.fs-sm { font-size: 13px; }
     .el-content.fs-md { font-size: 16px; }
     .el-content.fs-lg { font-size: 19px; font-weight: 500; }
     .el-content.is-sticky-text { display: flex; align-items: flex-start; text-align: left; padding: 14px 14px 28px; }
     .el-content.is-shape-text { display: flex; align-items: center; justify-content: center; text-align: center; font-weight: 600; padding: 12px; }
 
-    /* 弹层展开时隐藏该按钮的 tooltip，避免 tooltip 被弹层压出一条黑边 */
     .relative:has(> .popover-panel:not(.hidden)) > .tool-btn::after { display: none; }
 
-    /* 头像叠放：左侧在上，保证每个头像的文字与在线绿点完整可见 */
     .avatar-stack > div:nth-child(1) { z-index: 5; }
     .avatar-stack > div:nth-child(2) { z-index: 4; }
     .avatar-stack > div:nth-child(3) { z-index: 3; }
     .avatar-stack > div:nth-child(4) { z-index: 2; }
     .avatar-stack > div:nth-child(5) { z-index: 1; }
 
-    /* 窄屏：工具栏按钮收窄，9 个按钮 + 分隔线能放进 390px */
     @media (max-width: 480px) {
       .tool-btn { width: 33px; height: 38px; }
     }
@@ -328,9 +310,7 @@
 </head>
 <body class="w-screen h-screen overflow-hidden">
 
-  <!-- ==================== 顶部悬浮栏 ==================== -->
   <header class="fixed top-4 left-4 right-4 z-50 flex items-center justify-between pointer-events-none gap-3">
-    <!-- 左侧毛玻璃胶囊：返回 + 品牌图标 + 可双击改名标题 -->
     <div class="glass-pill pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-2xl max-w-[48vw]">
       <button id="btn-back" title="返回入口页" class="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-900/5 transition shrink-0">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
@@ -343,7 +323,6 @@
       </div>
     </div>
 
-    <!-- 右侧毛玻璃胶囊：5人在线头像组 + 一键双屏演示 + 邀请协作 -->
     <div class="glass-pill pointer-events-auto flex items-center gap-2.5 px-2.5 py-1.5 rounded-2xl">
       <div class="avatar-stack hidden lg:flex items-center -space-x-2 mr-1">
         <div class="relative group">
@@ -375,13 +354,11 @@
 
       <div class="hidden lg:block w-px h-5 bg-slate-200"></div>
 
-      <!-- 一键双屏演示 -->
       <button id="btn-split-mode" title="一键双屏演示（模拟两个人同时在线）" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 text-indigo-600 bg-indigo-50 hover:bg-indigo-100/80 ring-1 ring-indigo-200/70 transition">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>
         <span id="split-btn-label" class="hidden sm:inline">一键双屏演示</span>
       </button>
 
-      <!-- 邀请协作 -->
       <button id="btn-invite" title="邀请协作" class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 text-white bg-[#5B5CE6] hover:bg-[#4A4BD4] shadow-sm shadow-indigo-500/25 transition active:scale-[0.98]">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         <span class="hidden sm:inline">邀请协作</span>
@@ -389,9 +366,7 @@
     </div>
   </header>
 
-  <!-- ==================== 主画布工作区 ==================== -->
   <main id="workspace" class="w-full h-full flex">
-    <!-- 主视角画布（Pane 0） -->
     <section id="pane-0" class="canvas-pane flex-1 h-full relative" data-pane="0">
       <div id="badge-pane-0" class="hidden absolute top-20 left-4 z-30 glass-pill px-3 py-1 rounded-full text-xs font-semibold text-indigo-600 flex items-center gap-1.5 pointer-events-none">
         <span class="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
@@ -414,14 +389,12 @@
       </div>
     </section>
 
-    <!-- 双屏分割线 -->
     <div id="split-divider" class="hidden w-[3px] h-full bg-indigo-500/20 relative z-30 shrink-0">
       <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-12 rounded-full glass-pill flex items-center justify-center text-indigo-500 shadow-md">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 18 6-6-6-6"/><path d="m15 18-6-6 6-6" opacity="0.4"/></svg>
       </div>
     </div>
 
-    <!-- 访客分身视角画布（Pane 1） -->
     <section id="pane-1" class="hidden canvas-pane flex-1 h-full relative" data-pane="1">
       <div id="badge-pane-1" class="absolute top-20 left-4 z-30 glass-pill px-3 py-1 rounded-full text-xs font-semibold text-pink-600 flex items-center gap-1.5 pointer-events-none">
         <span class="w-2 h-2 rounded-full bg-pink-500 animate-pulse"></span>
@@ -445,7 +418,6 @@
     </section>
   </main>
 
-  <!-- ==================== 选中态悬浮快捷操作条 ==================== -->
   <div id="quick-action-bar" class="hidden fixed z-50 glass-pill px-2 py-1.5 rounded-2xl flex items-center gap-1.5 -translate-x-1/2">
     <div class="flex items-center gap-1 px-1">
       <button class="qa-color w-[22px] h-[22px] rounded-full border border-slate-900/10 hover:scale-110 transition" data-color="#FEF08A" style="background:#FEF08A" title="柠檬黄"></button>
@@ -461,7 +433,6 @@
       <button class="qa-size px-2 py-1 rounded-md text-slate-600 hover:text-slate-900 transition" data-size="lg">大</button>
     </div>
     <div class="w-px h-4 bg-slate-200"></div>
-    <!-- 表情贴纸回应 -->
     <div class="relative">
       <button id="qa-emoji-btn" class="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 transition" title="贴表情回应">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
@@ -482,7 +453,6 @@
     </button>
   </div>
 
-  <!-- ==================== 底部居中悬浮工具栏 ==================== -->
   <nav class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 glass-pill px-2 py-1.5 rounded-2xl flex items-center gap-1">
     <button class="tool-btn active" data-tool="select" data-tip="选择 (V)">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="m13 13 6 6"/></svg>
@@ -494,7 +464,6 @@
 
     <div class="w-px h-6 bg-slate-200 mx-1"></div>
 
-    <!-- 新增便签 -->
     <div class="relative">
       <button class="tool-btn" id="btn-tool-sticky" data-tool="sticky" data-tip="新增便签 (N)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="#FDE047" fill-opacity="0.85"/><path d="M14 21v-5a2 2 0 0 1 2-2h5"/></svg>
@@ -508,7 +477,6 @@
       </div>
     </div>
 
-    <!-- 基础图形 -->
     <div class="relative">
       <button class="tool-btn" id="btn-tool-shape" data-tool="shape" data-tip="基础图形 (R / O)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="10" height="10" rx="2"/><circle cx="16.5" cy="16.5" r="4.5"/></svg>
@@ -525,12 +493,10 @@
       </div>
     </div>
 
-    <!-- 箭头连线 -->
     <button class="tool-btn" data-tool="arrow" data-tip="箭头连线 (L)">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5"/><path d="M11 5h8v8"/></svg>
     </button>
 
-    <!-- 自由画笔 -->
     <div class="relative">
       <button class="tool-btn" id="btn-tool-pen" data-tool="pen" data-tip="自由画笔 (P)">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
@@ -544,14 +510,12 @@
       </div>
     </div>
 
-    <!-- 新增评论气泡 -->
     <button class="tool-btn" data-tool="comment" data-tip="添加批注气泡 (C)">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
     </button>
 
     <div class="w-px h-6 bg-slate-200 mx-1"></div>
 
-    <!-- 撤销 / 重做 -->
     <button id="btn-undo" class="tool-btn" data-tip="撤销 (Ctrl+Z)">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
     </button>
@@ -560,7 +524,6 @@
     </button>
   </nav>
 
-  <!-- ==================== 右下角迷你控制条 ==================== -->
   <aside class="fixed bottom-5 right-4 z-50 hidden md:flex items-center gap-2">
     <div class="glass-pill px-1.5 py-1 rounded-2xl flex items-center gap-0.5 text-xs font-medium text-slate-600">
       <button id="btn-zoom-out" class="w-7 h-7 rounded-xl flex items-center justify-center hover:bg-slate-900/5 hover:text-slate-900 transition" title="缩小">
@@ -572,12 +535,10 @@
       </button>
     </div>
 
-    <!-- 呼叫/暂停虚拟协作者 -->
     <button id="btn-toggle-bots" class="glass-pill w-9 h-9 rounded-2xl flex items-center justify-center text-indigo-600 bg-indigo-50/90 hover:bg-indigo-100/80 transition" title="隐藏/唤醒模拟协作者（小满 & 阿杰）">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
     </button>
 
-    <!-- 快捷键提示 -->
     <div class="relative">
       <button id="btn-shortcuts" class="glass-pill w-9 h-9 rounded-2xl flex items-center justify-center text-slate-600 hover:text-slate-900 transition" title="快捷键提示">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
@@ -594,14 +555,12 @@
     </div>
   </aside>
 
-  <!-- ==================== 轻提示 Toast 容器 ==================== -->
   <div id="toast-container" class="fixed top-20 left-1/2 -translate-x-1/2 z-[60] pointer-events-none flex flex-col items-center gap-2"></div>
 
   <script>
     (function () {
-      // ==================== 1. 预设《半糖不上班》咖啡馆头脑风暴数据集 ====================
       const state = {
-        tool: 'select', // select | hand | arrow | pen | comment
+        tool: 'select',
         penColor: '#1E293B',
         selectedId: null,
         selectedPane: 0,
@@ -618,18 +577,15 @@
         ],
 
         elements: [
-          // 区域 1：野生灵感池
           { id: 'note-1', type: 'sticky', author: '小满', color: '#FEF08A', x: 90, y: 150, w: 185, h: 195, fontSize: 'md', text: '开业限定特调叫「周一续命水」：冷萃 + 黄皮果汁 + 气泡水，喝完直接灵魂归位！', reactions: { '🔥': 4, '❤️': 3 }, userReacted: {} },
           { id: 'note-2', type: 'sticky', author: 'CC', color: '#FBCFE8', x: 295, y: 165, w: 185, h: 195, fontSize: 'md', text: '门口摆两张克米特椅 + 露营小桌，立个「摸鱼专座」小木牌，打工人路过必拍照📸', reactions: { '👍': 5, '👀': 2 }, userReacted: {} },
           { id: 'note-3', type: 'sticky', author: '大壮', color: '#BAE6FD', x: 95, y: 375, w: 185, h: 195, fontSize: 'md', text: '搞个「带狗进店免费送爪爪奶泡」，精准拿捏周边遛狗大军，口碑直接起飞🐶', reactions: { '🐶': 6, '🔥': 2 }, userReacted: {} },
           { id: 'note-4', type: 'sticky', author: '小满', color: '#BBF7D0', x: 295, y: 400, w: 185, h: 195, fontSize: 'md', text: '大胆提议：要不要试下「折耳根 Dirty」？火了直接上本地热搜，不火咱自己喝……', reactions: { '💀': 5, '🙅': 3 }, userReacted: {} },
 
-          // 区域 2：待拍板 & 救命卡点
           { id: 'note-5', type: 'sticky', author: '小满', color: '#FBCFE8', x: 585, y: 160, w: 195, h: 195, fontSize: 'md', text: '意式机到底买二手辣妈(La Marzocco)还是全新国产品牌？差价快4万了，钱包在滴血💸', reactions: { '😭': 3 }, userReacted: {} },
           { id: 'note-6', type: 'sticky', author: '大壮', color: '#FEF08A', x: 780, y: 310, w: 190, h: 195, fontSize: 'md', text: '外摆区物业和城管到底让不让放椅子啊？昨天路过隔壁奶茶店，桌椅全收屋里去了……', reactions: { '⚠️': 2, '😰': 2 }, userReacted: {} },
           { id: 'note-7', type: 'sticky', author: 'CC', color: '#BAE6FD', x: 600, y: 515, w: 195, h: 195, fontSize: 'md', text: '开业第一周请不请本地探店博主？问了俩，一个报价3000，一个免费喝置换就行，纠结！', reactions: { '🤔': 3 }, userReacted: {} },
 
-          // 区域 3：已拍板
           { id: 'note-8', type: 'sticky', author: 'CC', color: '#BBF7D0', x: 1070, y: 150, w: 185, h: 195, fontSize: 'md', text: '店名定了！就叫「半糖不上班 Half-Day」，门头奶油白 + 复古墨绿，yyds✨', reactions: { '🎉': 6, '❤️': 4 }, userReacted: {} },
           { id: 'note-9', type: 'sticky', author: '阿杰', color: '#FEF08A', x: 1275, y: 165, w: 185, h: 195, fontSize: 'md', text: '自带杯立减 5 块！环保又省打包杯成本，还能顺嘴夸客人杯子好看拉近距离', reactions: { '👍': 4 }, userReacted: {} },
           { id: 'note-10', type: 'sticky', author: '小满', color: '#BAE6FD', x: 1075, y: 380, w: 185, h: 195, fontSize: 'md', text: '基础菜单死磕 8 款：美式/拿铁/澳白/Dirty + 2款手冲 + 2款季节特调，拒绝选择困难症', reactions: { '🔥': 3, '👏': 2 }, userReacted: {} },
@@ -653,7 +609,6 @@
         historyIndex: -1
       };
 
-      // 双视口引用
       const viewports = [0, 1].map(i => ({
         panX: 0, panY: 0, zoom: 1,
         el: document.getElementById(`pane-${i}`),
@@ -666,13 +621,11 @@
         cursorsLayer: document.getElementById(`cursors-${i}`)
       }));
 
-      // 双屏镜像光标
       const peerCursors = {
         0: { visible: false, x: 0, y: 0, name: '你 · 房主', color: '#5B5CE6' },
         1: { visible: false, x: 0, y: 0, name: '路过的橘猫', color: '#EC4899' }
       };
 
-      // 两位虚拟协作者（小满 & 阿杰）
       const virtualUsers = [
         {
           id: 'bot-1',
@@ -700,7 +653,6 @@
         }
       ];
 
-      // ==================== 2. 辅助工具与历史栈 ====================
       function uid(prefix = 'id') {
         return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
       }
@@ -764,13 +716,11 @@
         document.getElementById('btn-redo').style.opacity = state.historyIndex < state.history.length - 1 ? '1' : '0.35';
       }
 
-      // ==================== 3. 智能自适应居中视野（Auto-Fit） ====================
       function fitViewportToBoard(paneIdx) {
         const vp = viewports[paneIdx];
         const rect = vp.el.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) return;
 
-        // 3个分区总边界：x: 60..1480 (w=1420), y: 70..760 (h=690)
         const minX = 60, maxX = 1480, minY = 72, maxY = 768;
         const contentW = maxX - minX;
         const contentH = maxY - minY;
@@ -814,7 +764,6 @@
         };
       }
 
-      // ==================== 4. 渲染引擎 ====================
       function getFontSizeClass(size) {
         if (size === 'sm') return 'fs-sm';
         if (size === 'lg') return 'fs-lg';
@@ -893,14 +842,12 @@
             <span class="selection-handle -bottom-1.5 -right-1.5"></span>
           `;
 
-          // 文本内容
           const content = document.createElement('div');
           const alignClass = el.type === 'sticky' ? 'is-sticky-text' : 'is-shape-text';
           content.className = `el-content ${alignClass} ${getFontSizeClass(el.fontSize)}`;
           content.textContent = el.text;
           div.appendChild(content);
 
-          // 便签左下角作者署名
           if (el.type === 'sticky' && el.author) {
             const authorTag = document.createElement('div');
             authorTag.className = 'absolute bottom-2 left-3.5 text-[11px] font-medium text-slate-600/75 pointer-events-none';
@@ -908,7 +855,6 @@
             div.appendChild(authorTag);
           }
 
-          // 表情回应胶囊（支持点击 +1 / -1 切换）
           const reactionKeys = Object.keys(el.reactions || {}).filter(k => el.reactions[k] > 0);
           if (reactionKeys.length > 0) {
             const reactBar = document.createElement('div');
@@ -946,10 +892,9 @@
 
           layer.appendChild(div);
 
-          // 字号放大/文字变长后若超出便签，便签自动长高（只增不减），避免文字溢出
           if (el.type === 'sticky') {
             content.style.height = 'auto';
-            const need = content.offsetHeight;   // 文字 + 上下留白（含署名区）的自然高度
+            const need = content.offsetHeight;
             content.style.height = '';
             if (need > el.h) {
               el.h = need;
@@ -959,7 +904,6 @@
         });
       }
 
-      // 动态箭头连线 + 中点标签
       function getEdgePoint(from, to) {
         const cx1 = from.x + from.w / 2;
         const cy1 = from.y + from.h / 2;
@@ -1014,7 +958,6 @@
           const dx = p2.x - p1.x;
           const dy = p2.y - p1.y;
           const dist = Math.hypot(dx, dy) || 1;
-          // 轻微上弧曲线，避免压住中间卡片
           const curveOffset = Math.min(68, dist * 0.14);
           const nx = -dy / dist;
           const ny = dx / dist;
@@ -1030,7 +973,6 @@
           if (arr.style === 'dashed') path.setAttribute('stroke-dasharray', '7 5');
           group.appendChild(path);
 
-          // 箭头头部单独画在最上层：线不压便签文字，箭头又不会被便签削掉
           const tx = p2.x - cx, ty = p2.y - cy, tl = Math.hypot(tx, ty) || 1;
           const head = document.createElementNS('http://www.w3.org/2000/svg', 'path');
           head.setAttribute('d', `M ${p2.x - (tx / tl) * 16} ${p2.y - (ty / tl) * 16} L ${p2.x} ${p2.y}`);
@@ -1041,7 +983,6 @@
           head.setAttribute('marker-end', `url(#${markerId})`);
           headGroup.appendChild(head);
 
-          // 二次贝塞尔曲线中点坐标 (t = 0.5)
           if (arr.label) {
             const lx = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
             const ly = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
@@ -1057,7 +998,6 @@
         });
       }
 
-      // 渲染可拖拽、可折叠的评论批注气泡
       function renderComments(paneIdx) {
         const layer = viewports[paneIdx].commentsLayer;
         layer.innerHTML = '';
@@ -1092,7 +1032,6 @@
             `;
           }
 
-          // 拖拽与点击展开/收起
           wrap.addEventListener('pointerdown', e => {
             if (state.tool === 'hand' || state.spacePressed || e.button === 1) return;
             e.stopPropagation();
@@ -1166,7 +1105,6 @@
         });
       }
 
-      // ==================== 5. 选中态悬浮快捷条 ====================
       const qaBar = document.getElementById('quick-action-bar');
       const qaEmojiPicker = document.getElementById('qa-emoji-picker');
 
@@ -1270,7 +1208,6 @@
         renderAll();
       }
 
-      // ==================== 6. 画布与元素交互 ====================
       function enterInlineEdit(contentDiv, el) {
         contentDiv.setAttribute('contenteditable', 'true');
         contentDiv.focus();
@@ -1397,7 +1334,6 @@
           state.activePane = paneIdx;
           closeAllPopovers();
 
-          // 添加评论气泡模式
           if (state.tool === 'comment' && e.button === 0 && !state.spacePressed) {
             const pos = screenToWorld(paneIdx, e.clientX, e.clientY);
             state.comments.push({
@@ -1417,7 +1353,6 @@
             return;
           }
 
-          // 自由画笔模式
           if (state.tool === 'pen' && e.button === 0 && !state.spacePressed) {
             const startPos = screenToWorld(paneIdx, e.clientX, e.clientY);
             const newStroke = { id: uid('str'), color: state.penColor, width: 3.5, points: [startPos] };
@@ -1438,7 +1373,6 @@
             return;
           }
 
-          // 拖动画布
           if (state.tool === 'hand' || state.spacePressed || e.button === 1) {
             const startX = e.clientX;
             const startY = e.clientY;
@@ -1466,7 +1400,6 @@
         });
       });
 
-      // ==================== 7. 底部工具栏 ====================
       function closeAllPopovers() {
         ['popover-sticky', 'popover-shape', 'popover-pen', 'popover-shortcuts', 'qa-emoji-picker'].forEach(id => {
           document.getElementById(id).classList.add('hidden');
@@ -1587,7 +1520,6 @@
       document.getElementById('btn-undo').addEventListener('click', undo);
       document.getElementById('btn-redo').addEventListener('click', redo);
 
-      // ==================== 8. 顶部栏与右下角控制 ====================
       document.getElementById('btn-back').addEventListener('click', () => showToast('返回入口页'));
 
       const titleEl = document.getElementById('board-title');
@@ -1606,7 +1538,6 @@
         if (!titleEl.textContent.trim()) titleEl.textContent = '☕「半糖不上班」咖啡馆开业倒计时 30 天';
       });
 
-      // 一键双屏演示
       document.getElementById('btn-split-mode').addEventListener('click', () => {
         state.isSplitMode = !state.isSplitMode;
         document.getElementById('pane-1').classList.toggle('hidden', !state.isSplitMode);
@@ -1625,7 +1556,6 @@
         });
       });
 
-      // 邀请协作（兼容 iFrame 复制）
       document.getElementById('btn-invite').addEventListener('click', () => {
         const shareUrl = `${window.location.origin}${window.location.pathname}?room=half-day-cafe`;
         const ta = document.createElement('textarea');
@@ -1655,7 +1585,6 @@
       document.getElementById('btn-zoom-out').addEventListener('click', () => adjustZoom(-0.15));
       document.getElementById('btn-zoom-fit').addEventListener('click', () => fitViewportToBoard(state.activePane));
 
-      // 切换模拟协作者
       document.getElementById('btn-toggle-bots').addEventListener('click', () => {
         state.botsEnabled = !state.botsEnabled;
         const btn = document.getElementById('btn-toggle-bots');
@@ -1709,7 +1638,6 @@
         }
       });
 
-      // ==================== 9. 虚拟队友与双屏镜像光标动画 ====================
       function spawnFloatingEmoji(worldX, worldY, emoji) {
         const panes = state.isSplitMode ? [0, 1] : [0];
         panes.forEach(p => {
@@ -1788,7 +1716,6 @@
             });
           }
 
-          // 双屏镜像真人光标
           const otherPane = paneIdx === 0 ? 1 : 0;
           const peer = peerCursors[otherPane];
           let peerNode = layer.querySelector('[data-cursor="peer"]');
@@ -1810,7 +1737,6 @@
         requestAnimationFrame(animateCursors);
       }
 
-      // ==================== 10. 启动初始化 ====================
       window.addEventListener('resize', () => {
         fitViewportToBoard(0);
         if (state.isSplitMode) fitViewportToBoard(1);
