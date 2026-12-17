@@ -51,7 +51,6 @@ export function BottomToolbar({
   const stickyFont = useStore(ui, (state) => state.stickyFont);
   function choose(event: MouseEvent<HTMLButtonElement>, tool: Tool) {
     chooseTool(ui, tool === "note" && current === "note" ? "select" : tool);
-    // Mouse users resume canvas gestures. Keyboard users keep native button focus.
     if (event.detail > 0) event.currentTarget.blur();
   }
   const active = current === "circle" || current === "rect" ? "shape" : current;
@@ -111,7 +110,6 @@ export function BottomToolbar({
       <div
         className="bottom-toolbar"
         onPointerDownCapture={(event) => {
-          // Even a disabled history button can blur the editor before click.
           if (
             event.target instanceof Element &&
             event.target.closest(".history-action")

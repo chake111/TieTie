@@ -1,4 +1,4 @@
-import { AVATAR_TONES, type AvatarColor } from "@tietie/shared";
+import { ownValue, AVATAR_TONES, type AvatarColor } from "@tietie/shared";
 
 import { defaultNicknames } from "../store/identity-store";
 
@@ -27,8 +27,7 @@ export function NoteAvatar({
   color: AvatarColor;
   variant?: "member" | "comment" | "signature";
 }) {
-  // eslint-disable-next-line security/detect-object-injection -- only normalized avatar colors reach the renderer.
-  const tone = AVATAR_TONES[color];
+  const tone = ownValue(AVATAR_TONES, color);
   const decorative = variant !== "member";
   const preset = defaultNicknames.indexOf(nickname);
   const face =

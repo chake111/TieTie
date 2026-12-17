@@ -2,8 +2,6 @@ import { clamp } from "../canvas/actions";
 
 const gap = 12;
 
-// Use the rendered bounds so zoom, panning and automatic note height all
-// affect the anchor, but never scale the toolbar itself.
 function placement(
   target: DOMRect,
   title: DOMRect | undefined,
@@ -25,11 +23,9 @@ function placement(
     if (!largeZone && contentBottom + gap + height <= bottom) {
       y = contentBottom + gap;
     } else if (title) {
-      // A tall zone can fill the viewport. Leave its title and edge free.
       x = Math.max(target.left + gap, x);
       y = title.bottom + gap;
     } else {
-      // For a tall note, prefer the open side before overlapping its text.
       if (target.right + gap + width <= right) x = target.right + gap;
       else if (target.left - gap - width >= left) x = target.left - gap - width;
       y = Math.max(top, target.top + gap);
@@ -41,7 +37,6 @@ function placement(
   };
 }
 
-// React reattaches this ref on selection changes (the bar is keyed by id).
 export function positionQuickActions(bar: HTMLDivElement | null) {
   const room = bar?.closest(".room-page");
   const stage = room?.querySelector(".canvas-viewport");
@@ -97,8 +92,6 @@ export function positionQuickActions(bar: HTMLDivElement | null) {
         bottom,
       },
     );
-    // Dock on the left, moving down or up that edge for a nearby selection.
-    // Fall back to the floating position only if the object fills the edge.
     if (
       bar.matches(".property-panel") &&
       viewport.width >= 760 &&
@@ -117,12 +110,10 @@ export function positionQuickActions(bar: HTMLDivElement | null) {
         x = dockX;
         y = end + gap;
       } else if (rect.right + gap + barRect.width < viewport.right - gap) {
-        // Stay clear of neighbouring notes when the left dock is occupied.
         x = Math.max(rect.right + gap, viewport.right - barRect.width - 16);
         y = top;
       }
     }
-    // A flipped toolbar opens away from the object if there's room below.
     const pickerHeight = 42;
     bar.toggleAttribute(
       "data-picker-below",
@@ -133,8 +124,6 @@ export function positionQuickActions(bar: HTMLDivElement | null) {
     bar.style.visibility = "visible";
   };
 
-  // Geometry and viewport transforms are painted directly by the canvas.
-  // Watch only this selection, never the full canvas or peer cursors.
   const changes = new MutationObserver(update);
   changes.observe(stage, { attributeFilter: ["class", "data-dragging"] });
   changes.observe(world, { attributeFilter: ["style"] });

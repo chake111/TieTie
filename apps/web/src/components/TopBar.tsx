@@ -1,5 +1,5 @@
 import { TEXT_LIMITS } from "@tietie/shared";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Participants } from "./Participants";
 import { PlainCollaborativeTextEditor } from "../canvas/PlainCollaborativeTextEditor";
 import type { Identity } from "../store/identity-store";
@@ -38,11 +38,17 @@ function statusText(status: SyncStatus | undefined): string {
 
 function SyncLabel() {
   const [waiting, setWaiting] = useState(false);
-  useEffect(() => {
+  const delayLabel = useCallback(() => {
     const timer = window.setTimeout(() => setWaiting(true), 450);
     return () => window.clearTimeout(timer);
   }, []);
-  return waiting ? <span>同步中</span> : <span className="sr-only">在线</span>;
+  return waiting ? (
+    <span>同步中</span>
+  ) : (
+    <span ref={delayLabel} className="sr-only">
+      在线
+    </span>
+  );
 }
 
 export function TopBar({

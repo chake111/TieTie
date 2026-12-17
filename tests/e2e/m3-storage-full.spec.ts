@@ -214,7 +214,6 @@ test("an oversized offline batch resets to the server document inside Chromium",
   await local.dblclick({ position: { x: 40, y: 25 } });
   await editor(page).evaluate((element) => {
     const replacements = ["😀".repeat(2_000), "🐙".repeat(2_000)];
-    // The text undo history retains each 8,000-byte replacement in the Step2 diff.
     for (let index = 0; index < 550; index++) {
       element.textContent = index % 2 ? replacements[0]! : replacements[1]!;
       element.dispatchEvent(new InputEvent("input", { bubbles: true }));

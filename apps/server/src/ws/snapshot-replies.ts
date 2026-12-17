@@ -3,8 +3,6 @@ import * as sync from "y-protocols/sync";
 import type * as Y from "yjs";
 import type { Clock } from "../clock.js";
 
-// Cache a single unframed Step2. Each connection still gets its own
-// transfer ID and independent WebSocket compression context.
 const MAX_REPLY_BYTES = 1024 * 1024;
 const REPLY_LIFETIME_MS = 500;
 
@@ -14,8 +12,6 @@ export class SnapshotReplies {
   constructor(private readonly clock: Clock) {}
 
   encode(doc: Y.Doc, vector: Uint8Array): Uint8Array {
-    // Yjs encodes an empty state vector as a single zero. A returning
-    // peer's vector can require a different delta even on the same board.
     const fresh = vector.length === 1 && vector[0] === 0;
     if (fresh && this.#entry?.doc === doc) return this.#entry.payload;
 

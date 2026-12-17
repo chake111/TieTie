@@ -15,7 +15,10 @@ export default defineConfig({
         extends: true,
         test: {
           name: "node",
-          include: ["{apps/server,packages}/**/src/**/*.test.{ts,tsx}"],
+          include: [
+            "{apps/server,packages}/**/src/**/*.test.{ts,tsx}",
+            "scripts/*.test.mjs",
+          ],
         },
       },
       {

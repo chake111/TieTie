@@ -45,8 +45,6 @@ export function ArrowsLayer({
   );
   const redraw = useCallback(
     (affected?: string | ReadonlySet<string>) => {
-      // boxFor reads the rendered note height. Finish those reads before
-      // changing any SVG path, which invalidates layout for the next read.
       const updates = [];
       for (const arrow of arrows) {
         if (

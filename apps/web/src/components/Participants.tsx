@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { sanitizeNickname } from "@tietie/shared";
 import type { Identity } from "../store/identity-store";
 import type { OnlineMember } from "../sync/awareness";
 import { BoardIcon } from "./BoardIcon";
 import { NoteAvatar } from "./NoteAvatar";
+import { usePanelDismiss } from "./usePanelDismiss";
 
 export function Participants({
   identity,
@@ -18,7 +19,6 @@ export function Participants({
 }) {
   const [panel, setPanel] = useState<"members" | "nickname">();
   const [draft, setDraft] = useState("");
-  const root = useRef<HTMLDivElement>(null);
   const nickname = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -28,32 +28,18 @@ export function Participants({
     }
   }, [panel]);
   const more = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!panel) return;
-    function outside(event: Event) {
-      if (event.target instanceof Node && !root.current?.contains(event.target))
-        setPanel(undefined);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.stopPropagation();
-      setPanel(undefined);
+  const root = usePanelDismiss(!!panel, (escape) => {
+    if (escape?.isComposing) return;
+    setPanel(undefined);
+    if (escape) {
+      escape.stopPropagation();
       (panel === "members" ? more : nickname).current?.focus({
         preventScroll: true,
       });
     }
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
-    document.addEventListener("keydown", escape, true);
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside, true);
-      document.removeEventListener("keydown", escape, true);
-    };
-  }, [panel]);
+  });
   const visiblePeers = members.slice(0, 3);
   const extra = members.slice(3);
-  // Drop the open panel when its trigger disappears, even if peers return.
   if (panel === "members" && extra.length === 0) setPanel(undefined);
   return (
     <div className="member-controls" ref={root}>

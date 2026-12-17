@@ -1,5 +1,6 @@
 import type { PointerEvent, Ref } from "react";
 import {
+  ownValue,
   ARROW,
   AVATAR_TONES,
   PEN,
@@ -37,8 +38,7 @@ export function TopSvg({
   arrows: readonly NormalizedArrow[];
   registerHead(id: string, node: SVGPathElement | null): void;
 }) {
-  // eslint-disable-next-line security/detect-object-injection -- penColor comes from the fixed toolbar palette.
-  const penTone = STROKE_TONES[penColor];
+  const penTone = ownValue(STROKE_TONES, penColor);
   return (
     <svg className="world-layer-pane layer-arrow-heads arrow-svg">
       <defs>

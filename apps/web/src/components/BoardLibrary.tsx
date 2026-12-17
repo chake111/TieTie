@@ -22,7 +22,6 @@ function roomCovers(rooms: readonly { roomId: string; title: string }[]) {
   const byTitle = new Map<string, Set<string>>();
   const result = new Map<string, string>();
   const assigned = new Set<string>();
-  // Reopening a board changes its position. Assign stickers independently of visit order.
   for (const { title, roomId } of [...rooms].sort((a, b) =>
     a.roomId.localeCompare(b.roomId),
   )) {

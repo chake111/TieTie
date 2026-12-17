@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -17,9 +18,8 @@ import { withCompose } from "./helpers/compose";
 import { crdt, rawRoom, submitRoomDoc } from "./helpers/raw-room";
 
 const execute = promisify(execFile);
-// eslint-disable-next-line security/detect-non-literal-fs-filename -- the benchmark fixture is checked in beside this test.
 const script = await readFile(
-  new URL("./helpers/bench-peer.mjs", import.meta.url),
+  join(import.meta.dirname, "helpers/bench-peer.mjs"),
   "utf8",
 );
 const serverPackage = fileURLToPath(
@@ -210,8 +210,6 @@ async function measureBoard(page: Page, durationMs: number) {
 
 async function interact(page: Page, until: number) {
   await page.getByRole("button", { name: "自适应全览" }).click();
-  // At minimum zoom the floating header can cover the first row. Leave
-  // enough space above it to start the same marquee on a blank canvas.
   const header = await page.locator(".room-heading").boundingBox();
   const first = await notes(page).first().boundingBox();
   if (header && first) {
@@ -453,9 +451,8 @@ test("samples cold load, live growth and validation shadows in the 2 GiB app con
   request,
 }) => {
   test.setTimeout(180_000);
-  // eslint-disable-next-line security/detect-non-literal-fs-filename -- the profiler is a checked-in fixture for this isolated container.
   const profile = await readFile(
-    new URL("./helpers/memory-profile.mjs", import.meta.url),
+    join(import.meta.dirname, "helpers/memory-profile.mjs"),
     "utf8",
   );
   await withCompose(

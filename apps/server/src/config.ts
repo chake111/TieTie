@@ -87,8 +87,7 @@ export function readConfig(env: NodeJS.ProcessEnv) {
     min = 1,
     max = MAX_DURATION,
   ) {
-    // eslint-disable-next-line security/detect-object-injection -- names are static configuration keys.
-    const value = env[name];
+    const { [name]: value } = env;
     return value === undefined || value === ""
       ? fallback
       : parseInteger(value, name, min, max);

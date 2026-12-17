@@ -4,8 +4,6 @@ import {
   type ShapeColor,
 } from "@tietie/shared";
 
-// Coordinates are quantized to a small virtual canvas. No room contents,
-// object identifiers, authors or original world coordinates go to storage.
 export interface CoverNote {
   x: number;
   y: number;

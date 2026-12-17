@@ -120,7 +120,6 @@ export class CursorOverlay {
     for (const cursor of this.#cursors.values()) {
       const { x, y } = pointAt(cursor, now);
       cursor.node.style.transform = `translate(${x}px, ${y}px) scale(${1 / viewport.zoom})`;
-      // Keep the pointer on its world coordinate. Only move its name tag.
       const size = this.#sizes.get(cursor.label);
       if (bounds && size) {
         const px = x * viewport.zoom + viewport.x;

@@ -17,8 +17,6 @@ import { collectDanglingObjects } from "./dangling-gc.js";
 import { RoomPersistence } from "./room-persistence.js";
 import { roomTtls } from "./ttl-sweeper.js";
 
-// Large, fragmented documents can have a much larger heap footprint than
-// their encoding. Release those shadows immediately after validation.
 const MAX_WARM_SHADOW_BYTES = 1024 * 1024;
 const WARM_SHADOW_IDLE_MS = 500;
 
@@ -77,8 +75,6 @@ export class RoomManager {
   readonly #config: ReturnType<typeof readConfig>;
   readonly #clock: Clock;
   readonly #onStorageError: (roomId: string) => void;
-  // The memory budget reserves one shadow across all rooms. Only an
-  // accepted batch can return its isolated document to this slot.
   #validationBase:
     | { doc: Y.Doc; shadow: Y.Doc; snapshot: Uint8Array; cancel(): void }
     | undefined;
@@ -267,8 +263,6 @@ export class RoomManager {
       }
       const snapshot = Y.encodeStateAsUpdate(candidate);
       if (Buffer.compare(before, snapshot) === 0) {
-        // Fresh peers send an empty SyncStep2. Keep the validated shadow
-        // for the next join without touching the live doc or the write queue.
         this.#retainBase(current.doc, candidate, snapshot);
         return undefined;
       }

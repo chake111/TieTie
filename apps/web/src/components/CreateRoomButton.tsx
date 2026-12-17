@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { isRoomId } from "@tietie/shared";
 import { BoardIcon } from "./BoardIcon";
 
@@ -11,7 +11,7 @@ export function CreateRoomButton({
   const [error, setError] = useState("");
   const pending = useRef<AbortController | undefined>(undefined);
 
-  useEffect(() => () => pending.current?.abort(), []);
+  const cancelOnDetach = useCallback(() => () => pending.current?.abort(), []);
 
   async function createRoom(): Promise<void> {
     if (pending.current) return;
@@ -68,6 +68,7 @@ export function CreateRoomButton({
   return (
     <div className="create-room-action">
       <button
+        ref={cancelOnDetach}
         className="primary-button create-button"
         type="button"
         disabled={creating}

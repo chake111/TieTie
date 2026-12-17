@@ -121,7 +121,6 @@ test("edits and resizes shapes, syncs text and appearance, and keeps personal un
     await expect.poll(async () => (await bounds(circle(b))).x).toBe(origin.x);
     await expect(circle(a)).toHaveClass(/tone-card-green/);
 
-    // Move from B between two local resize previews on A.
     const handle = await bounds(
       circle(a).getByRole("button", { name: "缩放圆形右下角" }),
     );

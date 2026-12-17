@@ -321,7 +321,6 @@ export class SyncClient {
   #onLocalUpdate = (update: Uint8Array, origin: unknown): void => {
     if (origin === REMOTE_SYNC || this.#destroyed) return;
     this.#setUnsynced(true);
-    // The first write is Step2. Its diff includes edits made before the server vector arrives.
     if (this.#state === "CONNECTED" && this.#lastSentSeq > 0) {
       this.#outbox.push({
         payload: encoding.encode((encoder) =>

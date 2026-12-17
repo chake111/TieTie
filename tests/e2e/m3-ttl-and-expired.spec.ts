@@ -27,7 +27,6 @@ async function simulateOffline(page: Page) {
     });
     window.addEventListener("test-offline", () => {
       offline = true;
-      // Close the native transport so the server sees a real departure.
       socket?.close();
       socket?.dispatchEvent(new CloseEvent("close", { code: 1006 }));
     });
@@ -146,7 +145,6 @@ test("a first journaled note survives SIGKILL and the empty-room sweep after res
         expect((await stack.kill()).exitCode).toBe(137);
       });
 
-      // Age both rooms past the empty TTL, within the regular idle TTL.
       await stack.ageRoomsAfterStop(3_601_000);
       await stack.start();
       await expect

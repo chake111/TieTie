@@ -282,7 +282,6 @@ export class SqliteRoomStore {
     const pageSize = Number(this.#db.pragma("page_size", { simple: true }));
     const oldPages = Math.ceil(previousBytes / (pageSize - 32));
     const newPages = Math.ceil(snapshotBytes / (pageSize - 32));
-    // Budget for dirty old/new overflow pages, table/index metadata, and both files.
     return (oldPages + newPages + 16) * (2 * pageSize + 24);
   }
 
@@ -296,7 +295,6 @@ export class SqliteRoomStore {
       if (!this.hasFreePages) return true;
       const pageSize = Number(this.#db.pragma("page_size", { simple: true }));
       const available = maxDiskBytes - this.diskBytes();
-      // Moving a page can also dirty its parent, pointer map and freelist pages.
       const pages = Math.min(
         256,
         Math.floor(available / (6 * (pageSize + 24))),
@@ -318,7 +316,6 @@ export class SqliteRoomStore {
     const base = this.#db.name;
     let total = 0;
     for (const path of [base, `${base}-wal`, `${base}-shm`]) {
-      // eslint-disable-next-line security/detect-non-literal-fs-filename -- SQLite's files share the owner-configured database path.
       total += statSync(path, { throwIfNoEntry: false })?.size ?? 0;
     }
     return total;

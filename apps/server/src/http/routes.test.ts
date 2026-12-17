@@ -14,7 +14,6 @@ it("serves precompressed assets under the original URL and keeps HTML private", 
   const css = Buffer.from(".sample { color: orange }");
   const app = Fastify();
   try {
-    // eslint-disable-next-line security/detect-non-literal-fs-filename -- Test-owned temporary root.
     mkdirSync(join(root, "assets"));
     for (const [name, bytes] of Object.entries({
       "index.html": "<main></main>",
@@ -27,7 +26,6 @@ it("serves precompressed assets under the original URL and keeps HTML private", 
       "assets/plain.js": js,
       "assets/orphan.js.br": br,
     })) {
-      // eslint-disable-next-line security/detect-non-literal-fs-filename -- Fixed fixture names within the temporary root.
       writeFileSync(join(root, name), bytes);
     }
     app.addHook("onRequest", async (_request, reply) => {

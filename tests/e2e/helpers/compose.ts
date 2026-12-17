@@ -138,12 +138,9 @@ export async function withCompose(
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => `${key}=${value}\n`)
       .join("");
-    // The browser worker runs many independent rooms through one local proxy address.
     const traffic = browserSuite
       ? "CREATE_ROOM_RATE_PER_MIN=60\nWS_HANDSHAKE_RATE_PER_MIN=240\n"
       : "";
-    // Override only the environment file of this disposable project.
-    // eslint-disable-next-line security/detect-non-literal-fs-filename
     await writeFile(
       appEnv,
       `DATA_DIR=/data/boards\nTRUSTED_PROXY_CIDRS=${subnet}\n` +
@@ -159,7 +156,6 @@ export async function withCompose(
             profileScript.replaceAll("$", () => "$$"),
           ]
         : undefined;
-      // eslint-disable-next-line security/detect-non-literal-fs-filename
       await writeFile(
         overlay,
         JSON.stringify({ services: { app: { command, cpus: appCpus } } }),
@@ -193,8 +189,6 @@ export async function withCompose(
       },
       async kill() {
         await compose(["kill", "-s", "SIGKILL", "app"]);
-        // The command returns after the kill, giving an upper bound on the
-        // stop time measured on the same clock as Chromium's ACK events.
         const confirmedAtMs = Date.now();
         return { confirmedAtMs, exitCode: await appState() };
       },
@@ -278,10 +272,8 @@ export async function withCompose(
     try {
       await compose(["down", "-v", "--rmi", "local", "--remove-orphans"]);
     } finally {
-      // The target is the absolute folder created above by mkdtemp.
       await rm(appEnv, { force: true });
       if (needsOverlay) await rm(overlay, { force: true });
-      // eslint-disable-next-line security/detect-non-literal-fs-filename
       await rmdir(folder);
     }
   }

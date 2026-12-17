@@ -6,6 +6,7 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  ownValue,
   AVATAR_TONES,
   CARD_TONES,
   DEFAULT_TOKENS,
@@ -110,10 +111,8 @@ const CanvasElement = memo(function CanvasElement({
     if (body && indicator) return queueOverflow(body, indicator);
   }, [editing, fontFamily, fontSize, h, queueOverflow, text, type, w]);
 
-  // eslint-disable-next-line security/detect-object-injection -- color and fontSize were normalized against the token lists.
-  const tone = CARD_TONES[color];
-  // eslint-disable-next-line security/detect-object-injection -- fontSize is a normalized token.
-  const font = FONT_SIZES[fontSize];
+  const tone = ownValue(CARD_TONES, color);
+  const font = ownValue(FONT_SIZES, fontSize);
   const typeface = sticky ? "typeface-" + (fontFamily ?? "sans") : "";
   const body = editing ? (
     <PlainCollaborativeTextEditor
@@ -248,7 +247,6 @@ export function ElementsLayer({
     },
     [],
   );
-  // Child layout effects finish positioning all shapes before this batch runs.
   useLayoutEffect(() => {
     const pending = pendingOverflow.current;
     if (!pending.size) return;

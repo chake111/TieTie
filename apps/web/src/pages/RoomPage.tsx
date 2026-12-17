@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type * as Y from "yjs";
 import {
@@ -92,33 +92,8 @@ export function RoomPage({
   const selected = useStore(ui, (state) => state.selected);
   const editing = useStore(ui, (state) => state.editing);
   const toast = useStore(ui, (state) => state.toast);
-  const loadedTitle = status?.hasLoadedSnapshot ? room?.view.title : undefined;
-  useEffect(() => {
-    if (loadedTitle !== undefined) updateRecentTitle(roomId, loadedTitle);
-  }, [loadedTitle, roomId]);
 
-  const loadedView = status?.hasLoadedSnapshot ? room?.view : undefined;
-  const pendingCover = useRef<NormalizedRoom | undefined>(undefined);
-  const flushCover = useCallback(() => {
-    if (pendingCover.current)
-      updateCover(roomId, boardCover(pendingCover.current));
-    pendingCover.current = undefined;
-  }, [roomId]);
-  useEffect(() => {
-    window.addEventListener("pagehide", flushCover);
-    return () => {
-      window.removeEventListener("pagehide", flushCover);
-      flushCover();
-    };
-  }, [flushCover]);
-  useEffect(() => {
-    if (!loadedView) return;
-    pendingCover.current = loadedView;
-    const timer = window.setTimeout(flushCover, 850);
-    return () => window.clearTimeout(timer);
-  }, [flushCover, loadedView]);
-
-  useEffect(() => {
+  const connectRoom = useCallback(() => {
     const abort = new AbortController();
     let release = () => {};
     let client: SyncClient | undefined;
@@ -127,6 +102,27 @@ export function RoomPage({
     let unsubscribeSelection: (() => void) | undefined;
     let initialMembers: readonly OnlineMember[] | undefined;
     let nextBurstId = 0;
+    let latestView: NormalizedRoom | undefined;
+    let recentTitle: string | undefined;
+    let pendingCover: NormalizedRoom | undefined;
+    let coverTimer: number | undefined;
+
+    function flushCover() {
+      window.clearTimeout(coverTimer);
+      if (pendingCover) updateCover(roomId, boardCover(pendingCover));
+      pendingCover = undefined;
+    }
+
+    function updateRecent(view: NormalizedRoom) {
+      if (view.title !== recentTitle) {
+        updateRecentTitle(roomId, view.title);
+        recentTitle = view.title;
+      }
+      pendingCover = view;
+      window.clearTimeout(coverTimer);
+      coverTimer = window.setTimeout(flushCover, 850);
+    }
+    window.addEventListener("pagehide", flushCover);
 
     function bind(doc: Y.Doc): void {
       release();
@@ -155,8 +151,6 @@ export function RoomPage({
       setReactions(index.snapshot);
       setBursts([]);
       function updateView(transaction?: Y.Transaction): void {
-        // A new peer's empty sync reply still fires afterTransaction.
-        // The initial call has no transaction and must build the view.
         if (abort.signal.aborted || transaction?.changed.size === 0) return;
         const view = normalizeRoom(roots);
         const draft = ui.getState().editing;
@@ -199,6 +193,8 @@ export function RoomPage({
           return remaining.length === current.length ? current : remaining;
         });
         setRoom({ doc, undo, view });
+        latestView = view;
+        if (client?.status.hasLoadedSnapshot) updateRecent(view);
       }
       doc.on("afterTransaction", updateView);
       release = () => {
@@ -243,7 +239,6 @@ export function RoomPage({
           (payload) => client?.sendAwareness(payload),
           (next) => {
             if (abort.signal.aborted) return;
-            // The gateway replays one full state per peer before the first board snapshot.
             if (
               client?.status.state === "CONNECTED" &&
               !client.status.hasLoadedSnapshot
@@ -251,7 +246,6 @@ export function RoomPage({
               initialMembers = next;
               return;
             }
-            // A peer may keep typing after their selection disappears offline.
             const draft = ui.getState().editing;
             if (
               draft?.root === "elements" &&
@@ -287,9 +281,13 @@ export function RoomPage({
           onCursor: (frame) => awareness?.receiveCursor(frame),
           onStatus(next) {
             if (abort.signal.aborted) return;
-            // A peer can edit this note while its author is offline.
-            // End the cancellation window before clearing remote selections.
             const { editing: draft, status: previous } = ui.getState();
+            if (
+              next.hasLoadedSnapshot &&
+              !previous?.hasLoadedSnapshot &&
+              latestView
+            )
+              updateRecent(latestView);
             if (
               draft?.root === "elements" &&
               draft.fresh &&
@@ -314,6 +312,8 @@ export function RoomPage({
           },
           onRecovery(reason, doc) {
             if (abort.signal.aborted) return;
+            window.clearTimeout(coverTimer);
+            recentTitle = undefined;
             ui.setState({
               editing: undefined,
               selected: undefined,
@@ -337,6 +337,8 @@ export function RoomPage({
     void start();
 
     return () => {
+      window.removeEventListener("pagehide", flushCover);
+      flushCover();
       abort.abort();
       unsubscribeIdentity?.();
       unsubscribeSelection?.();
@@ -483,7 +485,7 @@ export function RoomPage({
   }
 
   return (
-    <div className="room-page">
+    <div ref={connectRoom} className="room-page">
       <div className="room-chrome">
         <TopBar
           title={title}

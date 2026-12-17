@@ -27,7 +27,6 @@ export interface Presence extends AwarenessUpdate {
   cursor?: CursorFrame;
 }
 
-// Materialize a moved peer only if a legacy client or late joiner needs it.
 export function fullPresenceFrame(presence: Presence): Uint8Array {
   if (presence.frame) return presence.frame;
   const { base, cursor } = presence;
@@ -73,7 +72,6 @@ export function readAwarenessUpdate(
     )
       return undefined;
     const update = { clientId, clock, isRemoval: state === null };
-    // Only bounded scalar fields may be re-encoded into a legacy 16 KiB frame.
     if (
       state &&
       "nickname" in state &&

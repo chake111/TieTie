@@ -15,9 +15,7 @@ import { withCompose, type ComposeStack } from "./compose";
 
 export const test = playwright.extend<object, { stack: ComposeStack }>({
   stack: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright reads fixture dependencies from this pattern.
     async ({}, use) => {
-      // All tabs and tests in the worker share one proxy IP and lookup budget.
       await withCompose(use, { browserSuite: true, getRoomRatePerMinute: 240 });
     },
     { scope: "worker", timeout: 180_000 },
@@ -73,8 +71,6 @@ export async function addNote(
   await tool.click();
   const box = await stage(page).boundingBox();
   if (!box) throw new Error("Board canvas missing");
-  // Pan the intended world point clear of the creation palette, then
-  // restore the camera so absolute geometry assertions stay meaningful.
   const palette = await page.locator(".new-note").boundingBox();
   const shift =
     palette &&
@@ -104,7 +100,6 @@ export async function addNote(
   return notes(page).nth((await notes(page).count()) - 1);
 }
 
-// Following the caret in a long note can leave the next target off screen.
 export async function revealNoteStart(note: Locator) {
   const mouse = note.page().mouse;
   for (let i = 0; i < 20; i++) {
@@ -194,8 +189,6 @@ export async function controlNetwork(page: Page) {
   return {
     async disconnect() {
       offline = true;
-      // Tell the app it lost the connection. The real browser socket
-      // requires a client-initiated close code on the server-facing half.
       await Promise.all([
         active?.close({ code: 1001 }),
         server?.close({ code: 1000 }),

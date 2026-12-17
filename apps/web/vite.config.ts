@@ -7,7 +7,6 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       output: {
-        // Keep third-party code in the browser cache across UI-only releases.
         codeSplitting: {
           groups: [{ name: "vendor", test: /[\\/]node_modules[\\/]/ }],
         },

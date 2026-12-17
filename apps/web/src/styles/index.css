@@ -370,7 +370,6 @@ button.board-title {
   font-size: 14px;
 }
 
-/* Keep changes to grid density local to the stage during zoom. */
 @property --dot-radius {
   syntax: "<length>";
   inherits: false;
@@ -614,7 +613,6 @@ button.board-title {
 }
 .zone-edge {
   position: absolute;
-  /* Include the border and selected outline in the 12px hit area. */
   inset: -4px;
 }
 .zone-edge-top,
